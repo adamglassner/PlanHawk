@@ -93,7 +93,9 @@ public sealed class GanttView : UserControl
     {
         if (!ProjectStore.Projects.Contains(Project)) return; // deleted: the main window moves on
         _collapsed.RemoveWhere(t => !Project.Tasks.Contains(t) || !t.IsSummary);
-        var keep = Selected != null && Project.Tasks.Contains(Selected) ? Selected : null;
+        var keep = Selected != null && Project.Tasks.Contains(Selected) ? Selected : Selected != null ? Project.FindOrNull(Math.Min(Selected.Id, Project.Tasks.Count)) : null;
+        if (SearchText.Length > 0)
+            _matches = Project.Tasks.Where(t => t.Name.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase) || t.ResourceText.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase) || t.Notes.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase)).ToList();
         Rebuild();
         UpdateProjectButton();
         UpdateStatus();
@@ -141,6 +143,9 @@ public sealed class GanttView : UserControl
     }
 
     public void IndentSelected() { if (RequireSelection() is { } t) TaskActions.Indent(t); }
+    public void MoveSelectedUp() { if (RequireSelection() is { } t) TaskActions.MoveUp(t); }
+    public void MoveSelectedDown() { if (RequireSelection() is { } t) TaskActions.MoveDown(t); }
+    public void DuplicateSelected() { if (RequireSelection() is { } t) Select(TaskActions.Duplicate(t)); }
     public void OutdentSelected() { if (RequireSelection() is { } t) TaskActions.Outdent(t); }
     public void LinkSelected() { if (RequireSelection() is { } t) TaskActions.LinkToAbove(t); }
     public void UnlinkSelected() { if (RequireSelection() is { } t) TaskActions.Unlink(t); }
@@ -153,6 +158,8 @@ public sealed class GanttView : UserControl
         Project = project;
         Selected = null;
         _collapsed.Clear();
+        _matches = [];
+        _search.Text = "";
         MainWindow.Instance?.SetCurrentProject(project);
         Rebuild();
         UpdateProjectButton();
@@ -220,7 +227,7 @@ public sealed class GanttView : UserControl
         var dock = new DockPanel();
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        right.Children.Add(Ui.SearchBox("Search tasks…", 200));
+        right.Children.Add(BuildSearch());
         DockPanel.SetDock(right, Dock.Right);
         dock.Children.Add(right);
 
@@ -230,6 +237,11 @@ public sealed class GanttView : UserControl
 
         var groups = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
+        var history = new StackPanel { Orientation = Orientation.Horizontal };
+        history.Children.Add(Ui.IconButton(Ic.Undo, "Undo (Ctrl+Z)", TaskActions.Undo));
+        history.Children.Add(Ui.IconButton(Ic.Redo, "Redo (Ctrl+Y)", TaskActions.Redo));
+        groups.Children.Add(Group(history));
+
         var task = new StackPanel { Orientation = Orientation.Horizontal };
         task.Children.Add(Ui.Btn(Ic.Add, "Task", () => AddTask(), "PrimaryButton", "Insert a task below the selected one (Insert)").Also(b => b.Margin = new Thickness(0, 0, 6, 0)));
         task.Children.Add(Ui.IconButton(Ic.Milestone, "Insert milestone", () => AddTask(milestone: true)));
@@ -237,6 +249,7 @@ public sealed class GanttView : UserControl
         task.Children.Add(Ui.IconButton(Ic.Outdent, "Outdent (Alt+Shift+Left)", OutdentSelected));
         task.Children.Add(Ui.IconButton(Ic.Indent, "Indent under the task above (Alt+Shift+Right)", IndentSelected));
         task.Children.Add(Ui.IconButton(Ic.Wrench, "Task information (Enter or double-click)", () => EditSelected()));
+        task.Children.Add(Ui.IconButton(Ic.Clipboard, "Duplicate (Ctrl+D)", DuplicateSelected));
         task.Children.Add(Ui.IconButton(Ic.Delete, "Delete task (Delete)", DeleteSelected));
         groups.Children.Add(Group(task));
 
@@ -298,6 +311,81 @@ public sealed class GanttView : UserControl
         return bar;
     }
 
+    // ===== Search =====
+
+    private readonly TextBox _search = new() { Width = 210, Padding = new Thickness(32, 7, 58, 7) };
+    private readonly TextBlock _searchCount = Ui.Text("", muted: true, size: 11.5);
+    private List<ProjectTask> _matches = [];
+    public string SearchText => _search.Text.Trim();
+    public IReadOnlyList<ProjectTask> Matches => _matches;
+
+    private FrameworkElement BuildSearch()
+    {
+        var grid = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        grid.Children.Add(_search);
+        var hint = Ui.Text("Search tasks…", muted: true);
+        hint.IsHitTestVisible = false;
+        hint.Margin = new Thickness(33, 0, 0, 0);
+        grid.Children.Add(hint);
+        grid.Children.Add(Ui.Icon(Ic.Search, 15, "Brush.TextMuted").Also(i => { i.HorizontalAlignment = HorizontalAlignment.Left; i.Margin = new Thickness(11, 0, 0, 0); i.IsHitTestVisible = false; }));
+        _searchCount.HorizontalAlignment = HorizontalAlignment.Right;
+        _searchCount.Margin = new Thickness(0, 0, 11, 0);
+        _searchCount.IsHitTestVisible = false;
+        grid.Children.Add(_searchCount);
+        _search.ToolTip = "Find tasks by name, person or notes. Enter jumps to the next match, Esc clears.";
+        System.Windows.Automation.AutomationProperties.SetName(_search, "Search tasks");
+        _search.TextChanged += (_, _) =>
+        {
+            hint.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RunSearch();
+        };
+        _search.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { NextMatch(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1); e.Handled = true; }
+            else if (e.Key == Key.Escape) { _search.Clear(); Focus(); e.Handled = true; }
+            else if (e.Key == Key.Down) { Focus(); e.Handled = true; }
+        };
+        return grid;
+    }
+
+    /// <summary>Focuses the search box (Ctrl+F).</summary>
+    public void FocusSearch()
+    {
+        _search.Focus();
+        _search.SelectAll();
+    }
+
+    /// <summary>Types into the search box (self-test, Tasks page).</summary>
+    public void Search(string text)
+    {
+        if (_search.Text == text) RunSearch();
+        else _search.Text = text; // TextChanged runs the search
+    }
+
+    /// <summary>Highlights tasks whose name, people or notes contain the text, and selects the first one.</summary>
+    private void RunSearch()
+    {
+        string text = SearchText;
+        _matches = text.Length == 0 ? [] : Project.Tasks.Where(t =>
+            t.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+            t.ResourceText.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+            t.Notes.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+            t.Id.ToString() == text).ToList();
+        _searchCount.Text = text.Length == 0 ? "" : _matches.Count == 0 ? "None" : $"{_matches.Count}";
+        BuildSheet();
+        if (_matches.Count > 0) Select(_matches[0]);
+        else Select(Selected);
+    }
+
+    /// <summary>Selects the next (or previous) match.</summary>
+    public void NextMatch(int step = 1)
+    {
+        if (_matches.Count == 0) return;
+        int i = Selected == null ? -1 : _matches.IndexOf(Selected);
+        Select(_matches[((i + step) % _matches.Count + _matches.Count) % _matches.Count]);
+        _searchCount.Text = $"{_matches.IndexOf(Selected!) + 1} of {_matches.Count}";
+    }
+
     private static FrameworkElement Group(UIElement content)
     {
         var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -332,15 +420,38 @@ public sealed class GanttView : UserControl
         menu.Items.Add(new Separator());
         AddMenu(menu, "Project information…", () => TaskActions.EditProject(Project));
         AddMenu(menu, "New project…", () => TaskActions.NewProject());
+        AddMenu(menu, "Export to Excel (CSV)…", () => TaskActions.ExportCsv(Project.Tasks, Project.Name));
         AddMenu(menu, "Open a Microsoft Project file…", () => Toaster.Soon("Opening .mpp and .xml files"));
         menu.Items.Add(new Separator());
         AddMenu(menu, "Delete project…", () => TaskActions.DeleteProject(Project));
         menu.IsOpen = true;
     }
 
+    /// <summary>Right-click menu for a task (in the sheet or on the chart).</summary>
+    private void ShowTaskMenu(UIElement target)
+    {
+        var menu = new ContextMenu { PlacementTarget = target, Placement = PlacementMode.MousePoint };
+        AddMenu(menu, "Task information…\tEnter", () => EditSelected());
+        AddMenu(menu, "Insert task\tInsert", () => AddTask());
+        AddMenu(menu, "Insert milestone", () => AddTask(milestone: true));
+        AddMenu(menu, "Duplicate\tCtrl+D", DuplicateSelected);
+        menu.Items.Add(new Separator());
+        AddMenu(menu, "Move up\tAlt+Shift+Up", MoveSelectedUp);
+        AddMenu(menu, "Move down\tAlt+Shift+Down", MoveSelectedDown);
+        AddMenu(menu, "Indent\tAlt+Shift+Right", IndentSelected);
+        AddMenu(menu, "Outdent\tAlt+Shift+Left", OutdentSelected);
+        menu.Items.Add(new Separator());
+        AddMenu(menu, "Link to the task above", LinkSelected);
+        AddMenu(menu, "Unlink", UnlinkSelected);
+        menu.Items.Add(new Separator());
+        AddMenu(menu, "Delete task\tDelete", DeleteSelected);
+        menu.IsOpen = true;
+    }
+
     internal static void AddMenu(ContextMenu menu, string text, Action click)
     {
-        var item = new MenuItem { Header = text };
+        var parts = text.Split('\t');
+        var item = new MenuItem { Header = parts[0], InputGestureText = parts.Length > 1 ? parts[1] : "" };
         item.Click += (_, _) => click();
         menu.Items.Add(item);
     }
@@ -472,7 +583,14 @@ public sealed class GanttView : UserControl
                 name.Children.Add(toggle);
             }
             else name.Children.Add(new Border { Width = 22 }.Also(b => DockPanel.SetDock(b, Dock.Left)));
-            name.Children.Add(Ui.Text(t.Name, size: 13, weight: t.IsSummary ? FontWeights.SemiBold : FontWeights.Normal));
+            var label = Ui.Text(t.Name, size: 13, weight: t.IsSummary ? FontWeights.SemiBold : FontWeights.Normal);
+            if (_matches.Contains(t))
+            {
+                label.Padding = new Thickness(3, 0, 3, 0);
+                label.SetResourceReference(TextBlock.BackgroundProperty, "Brush.Marker");
+                label.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+            name.Children.Add(label);
             g.Children.Add(name.At(2));
 
             g.Children.Add(Cell(t.DurationText, t.IsSummary).At(3));
@@ -489,6 +607,7 @@ public sealed class GanttView : UserControl
                 if (e.ClickCount == 2) EditSelected();
                 Focus();
             };
+            row.MouseRightButtonUp += (_, e) => { Select(t); ShowTaskMenu(row); e.Handled = true; };
             System.Windows.Automation.AutomationProperties.SetName(row, t.Name);
             _sheetRows[t] = row;
             _sheet.Children.Add(row);
@@ -545,6 +664,8 @@ public sealed class GanttView : UserControl
         _chart.Background = Brushes.Transparent;
         _chart.MouseLeftButtonDown -= Chart_MouseDown;
         _chart.MouseLeftButtonDown += Chart_MouseDown;
+        _chart.MouseRightButtonUp -= Chart_RightUp;
+        _chart.MouseRightButtonUp += Chart_RightUp;
 
         // Weekends and grid lines
         for (var d = _rangeStart; d < rangeEnd; d = d.AddDays(1))
@@ -586,6 +707,15 @@ public sealed class GanttView : UserControl
         int sel = Selected == null ? -1 : _visible.IndexOf(Selected);
         _selectionBand.Visibility = sel < 0 ? Visibility.Collapsed : Visibility.Visible;
         Canvas.SetTop(_selectionBand, Math.Max(0, sel) * RowH);
+    }
+
+    private void Chart_RightUp(object sender, MouseButtonEventArgs e)
+    {
+        int row = (int)(e.GetPosition(_chart).Y / RowH);
+        if (row < 0 || row >= _visible.Count) return;
+        Select(_visible[row]);
+        ShowTaskMenu(_chart);
+        e.Handled = true;
     }
 
     private void Chart_MouseDown(object sender, MouseButtonEventArgs e)
@@ -820,13 +950,16 @@ public sealed class GanttView : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         int i = Selected == null ? -1 : _visible.IndexOf(Selected);
-        if (_visible.Count == 0) { base.OnKeyDown(e); return; }
+        if (_visible.Count == 0 || e.OriginalSource is TextBox) { base.OnKeyDown(e); return; }
         if (e.Key == Key.System && Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Shift))
         {
             if (e.SystemKey == Key.Right) { IndentSelected(); e.Handled = true; }
             if (e.SystemKey == Key.Left) { OutdentSelected(); e.Handled = true; }
+            if (e.SystemKey == Key.Up) { MoveSelectedUp(); e.Handled = true; }
+            if (e.SystemKey == Key.Down) { MoveSelectedDown(); e.Handled = true; }
             if (e.Handled) return;
         }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D) { DuplicateSelected(); e.Handled = true; return; }
         switch (e.Key)
         {
             case Key.Down: Select(_visible[Math.Min(_visible.Count - 1, i + 1)]); e.Handled = true; break;

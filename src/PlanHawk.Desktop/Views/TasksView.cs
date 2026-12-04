@@ -14,6 +14,20 @@ public sealed class TasksView : UserControl
     public Project? ProjectFilter { get; private set; }
     public TaskState? StateFilter { get; private set; }
     public int RowCount { get; private set; }
+    public string SearchText { get; private set; } = "";
+
+    private readonly TextBox _search = new() { Padding = new Thickness(32, 7, 10, 7), MinWidth = 260 };
+
+    public void FocusSearch() { _search.Focus(); _search.SelectAll(); }
+
+    public void SetSearch(string text)
+    {
+        if (_search.Text != text) _search.Text = text; // TextChanged refreshes
+        else { SearchText = text.Trim(); Refresh(); }
+    }
+
+    /// <summary>The tasks the table shows right now (Export uses these).</summary>
+    public List<ProjectTask> ShownTasks { get; private set; } = [];
 
     private readonly UniformGrid _kpis = new() { Rows = 1, Margin = new Thickness(0, 0, -14, 18) };
     private readonly StackPanel _rows = new();
@@ -58,7 +72,7 @@ public sealed class TasksView : UserControl
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 22) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         buttons.Children.Add(Ui.SoonButton("Grouping and sorting", Ic.Sort, "Group by").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
-        buttons.Children.Add(Ui.SoonButton("Exporting to Excel", Ic.Export, "Export").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
+        buttons.Children.Add(Ui.Btn(Ic.Export, "Export", () => (MainWindow.Instance?.CurrentPage as TasksView)?.Export(), tooltip: "Save the tasks shown below as a CSV file for Excel or GridHawk").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
         buttons.Children.Add(Ui.Btn(Ic.Add, "New task", () => MainWindow.Instance?.NewTask(), "PrimaryButton", "Add a task to the current project"));
         DockPanel.SetDock(buttons, Dock.Right);
         header.Children.Add(buttons);
@@ -76,9 +90,33 @@ public sealed class TasksView : UserControl
         return header;
     }
 
+    public void Export() =>
+        TaskActions.ExportCsv(ShownTasks, ProjectFilter == null ? "PlanHawk tasks" : ProjectFilter.Name + " tasks");
+
+    private FrameworkElement SearchField()
+    {
+        var grid = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 10) };
+        grid.Children.Add(_search);
+        var hint = Ui.Text("Search tasks, people and notes…", muted: true);
+        hint.IsHitTestVisible = false;
+        hint.Margin = new Thickness(33, 0, 0, 0);
+        grid.Children.Add(hint);
+        grid.Children.Add(Ui.Icon(Ic.Search, 15, "Brush.TextMuted").Also(i => { i.HorizontalAlignment = HorizontalAlignment.Left; i.Margin = new Thickness(11, 0, 0, 0); i.IsHitTestVisible = false; }));
+        System.Windows.Automation.AutomationProperties.SetName(_search, "Search tasks");
+        _search.TextChanged += (_, _) =>
+        {
+            hint.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            SearchText = _search.Text.Trim();
+            Refresh();
+        };
+        _search.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) { _search.Clear(); e.Handled = true; } };
+        return grid;
+    }
+
     private FrameworkElement Filters()
     {
         var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        sp.Children.Add(SearchField());
         var projects = new WrapPanel();
         projects.Children.Add(Chip("all-projects", "All projects", null, "TasksProject", true, () => SetProjectFilter(null)));
         foreach (var p in ProjectStore.Projects)
@@ -121,9 +159,11 @@ public sealed class TasksView : UserControl
 
             _rows.Children.Clear();
             RowCount = 0;
+            ShownTasks = [];
             foreach (var p in projects)
             {
-                var tasks = p.Leaves.Where(t => StateFilter == null || t.State == StateFilter).ToList();
+                var tasks = p.Leaves.Where(t => (StateFilter == null || t.State == StateFilter) && Matches(t)).ToList();
+                ShownTasks.AddRange(tasks);
                 if (tasks.Count == 0) continue;
                 _rows.Children.Add(GroupRow(p, tasks.Count));
                 foreach (var t in tasks) { _rows.Children.Add(TaskRow(t)); RowCount++; }
@@ -138,6 +178,12 @@ public sealed class TasksView : UserControl
         }
         finally { _refreshing = false; }
     }
+
+    private bool Matches(ProjectTask t) => SearchText.Length == 0 ||
+        t.Name.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase) ||
+        t.ResourceText.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase) ||
+        t.Notes.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase) ||
+        (t.Parent?.Name.Contains(SearchText, StringComparison.CurrentCultureIgnoreCase) ?? false);
 
     private void BuildKpis(List<ProjectTask> tasks)
     {

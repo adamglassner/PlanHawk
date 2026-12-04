@@ -295,6 +295,61 @@ public sealed class Project
         return count;
     }
 
+    /// <summary>Moves the task (with its subtasks) above the previous task at its level, inside the same summary. Returns why not, or null.</summary>
+    public string? MoveUp(ProjectTask t)
+    {
+        int i = IndexOf(t);
+        int j = i - 1;
+        while (j >= 0 && Tasks[j].Level > t.Level) j--;
+        if (j < 0 || Tasks[j].Level < t.Level) return $"\"{t.Name}\" is already at the top of its group.";
+        var moving = Subtree(t);
+        var target = Tasks[j];
+        Edit(list =>
+        {
+            list.RemoveRange(i, moving.Count);
+            list.InsertRange(list.IndexOf(target), moving);
+        });
+        return null;
+    }
+
+    /// <summary>Moves the task (with its subtasks) below the next task at its level, inside the same summary. Returns why not, or null.</summary>
+    public string? MoveDown(ProjectTask t)
+    {
+        int i = IndexOf(t);
+        var moving = Subtree(t);
+        int j = i + moving.Count;
+        if (j >= Tasks.Count || Tasks[j].Level < t.Level) return $"\"{t.Name}\" is already at the bottom of its group.";
+        var next = Subtree(Tasks[j]);
+        Edit(list =>
+        {
+            list.RemoveRange(i, moving.Count);
+            list.InsertRange(list.IndexOf(next[^1]) + 1, moving);
+        });
+        return null;
+    }
+
+    /// <summary>
+    /// Copies the task (and its subtasks) just below it. Links inside the copied group point at the copies; links to
+    /// tasks outside it are kept. Returns the copy.
+    /// </summary>
+    public ProjectTask Duplicate(ProjectTask t)
+    {
+        var originals = Subtree(t);
+        var copies = originals.Select(o => new ProjectTask
+        {
+            Name = o == t ? o.Name + " (copy)" : o.Name, Level = o.Level, Duration = o.Duration,
+            Resources = o.Resources.ToArray(), Notes = o.Notes, Progress = o.Progress,
+        }).ToList();
+        int at = IndexOf(t) + originals.Count;
+        Edit(list => list.InsertRange(at, copies));
+        var map = originals.Zip(copies).ToDictionary(x => x.First, x => x.Second);
+        for (int k = 0; k < originals.Count; k++)
+            copies[k].Predecessors = originals[k].Predecessors
+                .Select(l => Find(l.PredecessorId) is var p && map.TryGetValue(p, out var c) ? l with { PredecessorId = c.Id } : l).ToArray();
+        Schedule();
+        return copies[0];
+    }
+
     /// <summary>Sets % complete. On a summary task it sets every task under it; milestones are either done or not.</summary>
     public void SetProgress(ProjectTask t, double percent)
     {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 (2026-12-03)
+
+- **Undo and redo.** Ctrl+Z and Ctrl+Y (or the arrows on the Gantt chart toolbar) undo and redo any change: adding, editing, deleting, indenting, linking, progress, and creating or deleting projects. The last 60 changes are kept until PlanHawk closes.
+- **Search tasks.** The search box on the Gantt chart highlights tasks whose name, people or notes match and jumps to the first one; Enter goes to the next match (Shift+Enter back), Esc clears. The Tasks page has its own search that filters the table. Ctrl+F and the sidebar search box open search.
+- **Move tasks up and down.** Alt+Shift+Up/Down (or the right-click menu) moves a task, with its subtasks, past the task above or below it in the same group. Links follow.
+- **Duplicate tasks.** Ctrl+D (or the toolbar or right-click menu) copies a task and everything under it just below. Links inside the copied group point at the copies.
+- **Export to Excel.** Export on the Tasks page saves the tasks shown as a CSV file that Excel and GridHawk open directly; Export to Excel (CSV) in the Gantt chart's project menu saves the whole project with its outline.
+- Right-click a task on the Gantt chart for a menu with all the task commands and their shortcuts.
+
 ## 0.2.0 (2026-12-03)
 
 The first real features: projects are saved and tasks can be edited.

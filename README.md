@@ -4,14 +4,15 @@
 
 A free project planner for Windows from **Bytehawk Studio**, part of the Hawk suite. It does the same job as Microsoft Project: a task list with outline levels, a Gantt chart, dependencies between tasks and a critical path. It uses Bytehawk's Hawkline look (the same left sidebar as Guardrail EHS, WillowWallet and NoteHawk).
 
-> **Early preview (0.2.0):** projects are saved, and you can add, edit, indent, link and delete tasks and mark progress. Resources, calendars, opening `.mpp` files and the other pages are still marked **coming soon**.
+> **Early preview (0.3.0):** projects are saved; you can add, edit, move, duplicate, indent, link and delete tasks, mark progress, search, undo and export to Excel. Resources, calendars, opening `.mpp` files and the other pages are still marked **coming soon**.
 
 ## What works
 
 - **Projects:** saved automatically to `%AppData%\PlanHawk\projects.json` (with a `.bak` of the previous save). Create, edit and delete projects; three example projects are made on first run.
 - **Gantt chart:** task sheet (ID, indicators, name, duration, start, finish, predecessors) next to the timeline, with summary bars, milestones, progress, resource names, dependency arrows, weekends, a today line and the critical path. Zoom days/weeks/months, collapse summaries, arrow keys to move.
 - **Editing:** add tasks, milestones and summary tasks; Task information for name, duration, % complete, predecessors, people and notes; indent/outdent; link to the task above or type predecessors (3, 3SS, 3FS+2d); unlink; 0–100% progress buttons; delete.
-- **Tasks:** every task from every project with progress and status, filtered by project and status.
+- **Tasks:** every task from every project with progress and status, filtered by project, status and search, and exported to Excel (CSV).
+- **Undo/redo, search, move up/down, duplicate** and a right-click menu on the Gantt chart.
 - **Dependencies:** a network diagram of each project; select a task to see and edit what it waits for.
 - **Home:** project cards with mini Gantt charts, milestones, work due this week, tasks that are behind and a timeline of all projects.
 - The scheduler: Monday-to-Friday calendar, finish-to-start and start-to-start links with lag, summary tasks and total slack.
@@ -24,12 +25,16 @@ A free project planner for Windows from **Bytehawk Studio**, part of the Hawk su
 | Enter or double-click | Task information |
 | Delete | Delete the selected task |
 | Alt+Shift+Right / Left | Indent / outdent |
+| Alt+Shift+Up / Down | Move the task up / down |
+| Ctrl+D | Duplicate the task |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+F | Search tasks |
 | Up / Down | Move between tasks |
 | Left / Right | Collapse / expand a summary task |
 
 ## Planned
 
-- Edit right in the sheet and drag bars on the chart; undo and redo
+- Edit right in the sheet and drag bars on the chart
 - Open and save Microsoft Project files (`.mpp`, `.xml`) and Excel/CSV
 - Finish-to-finish and start-to-finish links, constraints, deadlines and manual scheduling
 - Resources, assignments, costs, leveling and the Team Planner

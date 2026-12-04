@@ -162,6 +162,82 @@ public static class ProjectStore
     /// <summary>Reads projects.json back from disk (self-test: proves changes were really saved).</summary>
     public static List<Project> ReadBack() => TryRead(FilePath) ?? [];
 
+    // ----- Undo / redo -----
+    // Each step is a snapshot of every project, taken just before a change. Restoring copies the snapshot back into the
+    // same Project objects (by position), so the pages showing them keep working.
+
+    private const int MaxUndo = 60;
+    private static readonly List<(string Label, string Json)> UndoStack = [];
+    private static readonly List<(string Label, string Json)> RedoStack = [];
+
+    public static bool CanUndo => UndoStack.Count > 0;
+    public static bool CanRedo => RedoStack.Count > 0;
+
+    private static string Snapshot() => JsonSerializer.Serialize(new StoreFile { Projects = Projects.Select(ToDto).ToList() });
+
+    /// <summary>Call just before changing anything, with a short name for the change ("Indent", "Delete task").</summary>
+    public static void Checkpoint(string label)
+    {
+        UndoStack.Add((label, Snapshot()));
+        if (UndoStack.Count > MaxUndo) UndoStack.RemoveAt(0);
+        RedoStack.Clear();
+    }
+
+    /// <summary>Forgets the last checkpoint (the change was cancelled).</summary>
+    public static void DropCheckpoint()
+    {
+        if (UndoStack.Count > 0) UndoStack.RemoveAt(UndoStack.Count - 1);
+    }
+
+    /// <summary>Undoes the last change. Returns its name, or null when there's nothing to undo.</summary>
+    public static string? Undo() => Step(UndoStack, RedoStack);
+
+    public static string? Redo() => Step(RedoStack, UndoStack);
+
+    private static string? Step(List<(string Label, string Json)> from, List<(string Label, string Json)> to)
+    {
+        if (from.Count == 0) return null;
+        var (label, json) = from[^1];
+        from.RemoveAt(from.Count - 1);
+        to.Add((label, Snapshot()));
+        var restored = JsonSerializer.Deserialize<StoreFile>(json)!.Projects.Select(FromDto).ToList();
+        for (int i = 0; i < restored.Count; i++)
+        {
+            if (i >= Projects.Count) { Projects.Add(restored[i]); continue; }
+            var p = Projects[i];
+            var r = restored[i];
+            p.Name = r.Name; p.Color = r.Color; p.Category = r.Category; p.Manager = r.Manager; p.Description = r.Description; p.StartDate = r.StartDate;
+            p.Tasks.Clear();
+            p.Tasks.AddRange(r.Tasks);
+            p.Schedule();
+        }
+        if (Projects.Count > restored.Count) Projects.RemoveRange(restored.Count, Projects.Count - restored.Count);
+        Commit();
+        return label;
+    }
+
+    // ----- Export -----
+
+    /// <summary>Writes tasks as a CSV file that Excel and GridHawk open directly (UTF-8 with BOM).</summary>
+    public static void ExportCsv(string path, IEnumerable<ProjectTask> tasks)
+    {
+        static string Q(string v) => v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Project,ID,Outline level,Task name,Summary,Milestone,Duration (days),Start,Finish,% complete,Predecessors,Assigned to,Status,Critical,Notes");
+        foreach (var t in tasks)
+        {
+            sb.AppendLine(string.Join(",", new[]
+            {
+                Q(t.Project.Name), t.Id.ToString(), (t.Level + 1).ToString(), Q(new string(' ', t.Level * 3) + t.Name),
+                t.IsSummary ? "Yes" : "No", t.IsMilestone ? "Yes" : "No", t.WorkDays.ToString(),
+                t.Start.ToString("yyyy-MM-dd"), t.Finish.ToString("yyyy-MM-dd"), t.PercentComplete.ToString("0"),
+                Q(string.Join(", ", t.Predecessors.Select(l => l.Code))), Q(t.ResourceText), t.StateText,
+                t.IsSummary ? "" : t.IsCritical ? "Yes" : "No", Q(t.Notes),
+            }));
+        }
+        File.WriteAllText(path, sb.ToString(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+    }
+
     // ----- Projects -----
 
     public static string NextColor() =>

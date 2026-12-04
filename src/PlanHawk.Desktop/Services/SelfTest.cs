@@ -310,6 +310,115 @@ public static class SelfTest
             Expect(window.CurrentProject != p && window.CurrentPage is GanttView g && g.Project == ProjectStore.Projects[0], "main window kept the deleted project");
         });
 
+        // ----- 0.3.0: undo/redo, move, duplicate, search, export -----
+        Project q = null!;
+        GanttView gv = null!;
+        await Check("move tasks up and down (with their subtasks)", async () =>
+        {
+            q = ProjectStore.AddProject("Self-test 2", ProjectStore.NextColor(), WorkCalendar.MondayOf(DateTime.Today), "", "", "");
+            var first = q.Tasks[0];
+            var x = q.InsertTask(first, "X", 2);
+            var y = q.InsertTask(x, "Y", 3);
+            var z = q.InsertTask(y, "Z", 1);
+            Expect(q.Indent(z) == null, "indent Z");            // First, X, Y > Z
+            q.UpdateTask(z, "Z", 1, 0, [new Link(x.Id)], [], "");
+            ProjectStore.Commit(q);
+            window.OpenProject(q, "gantt");
+            await Idle();
+            gv = (GanttView)window.CurrentPage!;
+            gv.Select(y);
+            gv.MoveSelectedUp();                                 // First, Y > Z, X
+            Expect(string.Join(",", q.Tasks.Select(t => t.Name)) == "First task,Y,Z,X", "move up: " + string.Join(",", q.Tasks.Select(t => t.Name)));
+            Expect(z.Parent == y && z.Predecessors.Single().PredecessorId == x.Id && x.Id == 4, "subtask or link didn't follow");
+            gv.Select(y);
+            gv.MoveSelectedDown();                               // First, X, Y > Z
+            Expect(string.Join(",", q.Tasks.Select(t => t.Name)) == "First task,X,Y,Z", "move down: " + string.Join(",", q.Tasks.Select(t => t.Name)));
+            Expect(q.MoveDown(y) != null && q.MoveUp(q.Tasks[0]) != null && q.MoveUp(z) != null, "moves past the edge allowed");
+        });
+
+        await Check("duplicate keeps links inside the copy", async () =>
+        {
+            var y = q.Tasks.First(t => t.Name == "Y");
+            var x = q.Tasks.First(t => t.Name == "X");
+            var z = q.Tasks.First(t => t.Name == "Z");
+            // Inside Y: Z2 waits for Z, so the copy's Z2 should wait for the copied Z.
+            var z2 = q.InsertTask(z, "Z2", 1);
+            q.UpdateTask(z2, "Z2", 1, 0, [new Link(z.Id)], [], "");
+            gv.Select(y);
+            gv.DuplicateSelected();
+            await Idle();
+            var copy = gv.Selected!;
+            Expect(copy.Name == "Y (copy)" && copy.Children.Count == 2 && copy.Id == y.Id + 3, "copy wrong");
+            var cz = copy.Children[0];
+            var cz2 = copy.Children[1];
+            Expect(cz.Predecessors.Single().PredecessorId == x.Id, "link to a task outside the copy should stay");
+            Expect(cz2.Predecessors.Single().PredecessorId == cz.Id, "link inside the copy should point at the copy");
+        });
+
+        await Check("undo and redo", async () =>
+        {
+            string Names() => string.Join(",", q.Tasks.Select(t => t.Name + ":" + t.Level));
+            ProjectStore.Commit(q);
+            string before = Names();
+            int count = q.Tasks.Count;
+            var x = q.Tasks.First(t => t.Name == "X");
+            gv.Select(x);
+            gv.DeleteSelected();
+            Expect(q.Tasks.Count == count - 1, "not deleted");
+            TaskActions.Undo();
+            await Idle();
+            Expect(Names() == before, "undo didn't bring it back: " + Names());
+            Expect(window.CurrentPage is GanttView g && g.Project == q, "page lost the project");
+            TaskActions.Redo();
+            Expect(q.Tasks.Count == count - 1, "redo didn't delete again");
+            TaskActions.Undo();
+            var y = q.Tasks.First(t => t.Name == "Y");
+            TaskActions.Outdent(y);   // refused (already top level) -> nothing to undo for it
+            TaskActions.Indent(y);
+            Expect(y.Level == 1, "indent");
+            TaskActions.Undo();
+            Expect(Names() == before, "undo indent: " + Names());
+            Expect(ProjectStore.ReadBack().First(p => p.Name == "Self-test 2").Tasks.Count == count, "undo not saved");
+        });
+
+        await Check("search tasks", async () =>
+        {
+            gv.Search("z");
+            await Idle();
+            Expect(gv.Matches.Count == 4 && gv.Selected == gv.Matches[0], $"{gv.Matches.Count} matches for z");
+            gv.NextMatch();
+            Expect(gv.Selected == gv.Matches[1], "next match");
+            gv.NextMatch(-1);
+            Expect(gv.Selected == gv.Matches[0], "previous match");
+            gv.Search("nothing like this");
+            Expect(gv.Matches.Count == 0, "no matches expected");
+            gv.Search("");
+            window.GoTo("tasks", force: true);
+            await Idle();
+            var tv = (TasksView)window.CurrentPage!;
+            tv.SetSearch("Maya");
+            Expect(tv.RowCount > 0 && tv.ShownTasks.All(t => t.ResourceText.Contains("Maya")), "Tasks search");
+            tv.SetSearch("");
+            Expect(tv.RowCount == ProjectStore.AllLeaves.Count(), "search not cleared");
+        });
+
+        await Check("export to CSV", () =>
+        {
+            string path = Path.Combine(AppSettings.Root, "export-test.csv");
+            ProjectStore.ExportCsv(path, ProjectStore.Projects[0].Tasks);
+            var lines = File.ReadAllLines(path);
+            Expect(lines.Length == ProjectStore.Projects[0].Tasks.Count + 1, $"{lines.Length} lines");
+            Expect(lines[0].StartsWith("\uFEFFProject,ID") || lines[0].StartsWith("Project,ID"), "header");
+            Expect(lines[13].Contains("\"11SS+4d, 12\""), "predecessors column: " + lines[13]);
+            return Task.CompletedTask;
+        });
+
+        await Check("delete the second test project", () =>
+        {
+            Expect(TaskActions.DeleteProject(q), "not deleted");
+            return Task.CompletedTask;
+        });
+
         await Check("pages still work after editing", async () =>
         {
             foreach (var module in ModuleCatalog.All)

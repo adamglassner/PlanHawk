@@ -206,18 +206,30 @@ public partial class MainWindow : Window
         double target = _dimCount > 0 ? (App.IsDark ? 0.55 : 0.38) : 0;
         _dim.BeginAnimation(OpacityProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(170)));
     }
-    private void Search_Click(object sender, MouseButtonEventArgs e) => Toaster.Soon("Search");
+    private void Search_Click(object sender, MouseButtonEventArgs e) => FocusSearch();
+
+    /// <summary>Ctrl+F: the Gantt chart's search box, or the Tasks page's from anywhere else.</summary>
+    public void FocusSearch()
+    {
+        if (CurrentPage is GanttView g) { g.FocusSearch(); return; }
+        if (CurrentPage is not TasksView) GoTo("tasks", force: true);
+        Dispatcher.BeginInvoke(() => (CurrentPage as TasksView)?.FocusSearch(), DispatcherPriority.Loaded);
+    }
     private void Settings_Click(object sender, RoutedEventArgs e) => GoTo("settings");
     private void Theme_Click(object sender, RoutedEventArgs e) => App.SetThemePreference(App.IsDark ? AppTheme.Light : AppTheme.Dark);
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
+        bool typing = Keyboard.FocusedElement is TextBox;
+        if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Z && !typing) { TaskActions.Redo(); e.Handled = true; }
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             switch (e.Key)
             {
+                case Key.Z when !typing: TaskActions.Undo(); e.Handled = true; break;
+                case Key.Y when !typing: TaskActions.Redo(); e.Handled = true; break;
                 case Key.N: NewTask(); e.Handled = true; break;
-                case Key.F: Toaster.Soon("Search"); e.Handled = true; break;
+                case Key.F: FocusSearch(); e.Handled = true; break;
                 case Key.OemComma: GoTo("settings"); e.Handled = true; break;
             }
         }
