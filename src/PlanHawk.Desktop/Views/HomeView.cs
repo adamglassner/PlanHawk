@@ -17,10 +17,10 @@ public sealed class HomeView : UserControl
         var root = new StackPanel();
         root.Children.Add(Hero());
 
-        root.Children.Add(SectionHeader("Projects", "Open the Gantt chart", () => MainWindow.Instance?.GoTo("gantt")));
-        var cards = new UniformGrid { Columns = SampleData.Projects.Length, Margin = new Thickness(0, 0, -14, 22) };
-        foreach (var p in SampleData.Projects)
-            cards.Children.Add(ProjectCard(p).Also(c => c.Margin = new Thickness(0, 0, 14, 0)));
+        root.Children.Add(SectionHeader("Projects", "+ New project", () => TaskActions.NewProject()));
+        var cards = new UniformGrid { Columns = Math.Clamp(ProjectStore.Projects.Count, 1, 3), Margin = new Thickness(0, 0, -14, 8) };
+        foreach (var p in ProjectStore.Projects)
+            cards.Children.Add(ProjectCard(p).Also(c => c.Margin = new Thickness(0, 0, 14, 14)));
         root.Children.Add(cards);
 
         var mid = new Grid { Margin = new Thickness(0, 0, 0, 18) };
@@ -45,10 +45,10 @@ public sealed class HomeView : UserControl
         var dock = new DockPanel();
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(HeroAction(Ic.Briefcase, "New project", "New projects"));
-        actions.Children.Add(HeroAction(Ic.Add, "New task", "Adding tasks"));
-        actions.Children.Add(HeroAction(Ic.FolderOpen, "Open .mpp file", "Opening Microsoft Project files"));
-        actions.Children.Add(HeroAction(Ic.Template, "From template", "Project templates"));
+        actions.Children.Add(HeroAction(Ic.Briefcase, "New project", () => TaskActions.NewProject()));
+        actions.Children.Add(HeroAction(Ic.Add, "New task", () => MainWindow.Instance?.NewTask()));
+        actions.Children.Add(HeroAction(Ic.FolderOpen, "Open .mpp file", () => Toaster.Soon("Opening Microsoft Project files")));
+        actions.Children.Add(HeroAction(Ic.Template, "From template", () => Toaster.Soon("Project templates")));
         DockPanel.SetDock(actions, Dock.Right);
         dock.Children.Add(actions);
 
@@ -59,24 +59,24 @@ public sealed class HomeView : UserControl
         title.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
         title.SetResourceReference(TextBlock.ForegroundProperty, "Brush.HeroText");
         text.Children.Add(title);
-        int tasks = SampleData.AllLeaves.Count(t => !t.IsMilestone);
-        int behind = SampleData.AllLeaves.Count(t => t.State == TaskState.Late);
+        int tasks = ProjectStore.AllLeaves.Count(t => !t.IsMilestone);
+        int behind = ProjectStore.AllLeaves.Count(t => t.State == TaskState.Late);
         text.Children.Add(Ui.Text($"{DateTime.Now:dddd, MMMM d}", size: 14, brushKey: "Brush.HeroMuted").Also(t => t.Margin = new Thickness(0, 6, 0, 0)));
-        text.Children.Add(Ui.Text($"{SampleData.Projects.Length} sample projects · {tasks} tasks · {behind} behind schedule", size: 13, brushKey: "Brush.HeroMuted").Also(t => t.Margin = new Thickness(0, 3, 0, 0)));
+        text.Children.Add(Ui.Text($"{Ui.Count(ProjectStore.Projects.Count, "project")} · {Ui.Count(tasks, "task")} · {behind} behind schedule", size: 13, brushKey: "Brush.HeroMuted").Also(t => t.Margin = new Thickness(0, 3, 0, 0)));
         dock.Children.Add(text);
         hero.Child = dock;
         return hero;
     }
 
-    private static Button HeroAction(string glyph, string label, string feature)
+    private static Button HeroAction(string glyph, string label, Action click)
     {
-        var b = new Button { Style = Ui.S("BaseButton"), Tag = feature, Width = 108, Padding = new Thickness(8, 12, 8, 10), Margin = new Thickness(8, 0, 0, 0) };
+        var b = new Button { Style = Ui.S("BaseButton"), Width = 108, Padding = new Thickness(8, 12, 8, 10), Margin = new Thickness(8, 0, 0, 0) };
         b.SetResourceReference(BackgroundProperty, "Brush.SidebarCard");
         var sp = new StackPanel();
         sp.Children.Add(Ui.Icon(glyph, 22, "Brush.Highlight").Also(i => i.HorizontalAlignment = HorizontalAlignment.Center));
         sp.Children.Add(Ui.Text(label, size: 12.5, brushKey: "Brush.HeroText").Also(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 7, 0, 0); }));
         b.Content = sp;
-        b.Click += (s, _) => Toaster.Soon(s);
+        b.Click += (_, _) => click();
         System.Windows.Automation.AutomationProperties.SetName(b, label);
         return b;
     }
@@ -195,7 +195,7 @@ public sealed class HomeView : UserControl
     {
         var sp = new StackPanel();
         sp.Children.Add(Ui.CardHeader(Ic.Milestone, "Milestones"));
-        var list = SampleData.AllLeaves.Where(t => t.IsMilestone && t.Finish >= DateTime.Today).OrderBy(t => t.Finish).Take(5).ToList();
+        var list = ProjectStore.AllLeaves.Where(t => t.IsMilestone && t.Finish >= DateTime.Today).OrderBy(t => t.Finish).Take(5).ToList();
         if (list.Count == 0) sp.Children.Add(Empty("No milestones coming up."));
         foreach (var t in list) sp.Children.Add(TaskRow(t, Ic.Milestone, "Brush.Milestone", DaysAway(t.Finish)));
         return Ui.Card(sp);
@@ -207,7 +207,7 @@ public sealed class HomeView : UserControl
         var end = DateTime.Today.AddDays(7);
         sp.Children.Add(Ui.CardHeader(Ic.Calendar, "Due this week", null, new Button { Style = Ui.S("LinkButton"), Content = "All tasks" }
             .Also(b => b.Click += (_, _) => MainWindow.Instance?.GoTo("tasks"))));
-        var list = SampleData.AllLeaves.Where(t => !t.IsMilestone && t.State != TaskState.Complete && t.Finish >= DateTime.Today && t.Finish <= end)
+        var list = ProjectStore.AllLeaves.Where(t => !t.IsMilestone && t.State != TaskState.Complete && t.Finish >= DateTime.Today && t.Finish <= end)
             .OrderBy(t => t.Finish).Take(5).ToList();
         if (list.Count == 0) sp.Children.Add(Empty("Nothing due this week."));
         foreach (var t in list) sp.Children.Add(TaskRow(t, Ic.Unchecked, "Brush.TextMuted", DaysAway(t.Finish)));
@@ -218,7 +218,7 @@ public sealed class HomeView : UserControl
     {
         var sp = new StackPanel();
         sp.Children.Add(Ui.CardHeader(Ic.Warning, "Needs attention"));
-        var list = SampleData.AllLeaves.Where(t => t.State == TaskState.Late).OrderBy(t => t.Finish).Take(5).ToList();
+        var list = ProjectStore.AllLeaves.Where(t => t.State == TaskState.Late).OrderBy(t => t.Finish).Take(5).ToList();
         if (list.Count == 0) sp.Children.Add(Empty("Everything is on track."));
         foreach (var t in list) sp.Children.Add(TaskRow(t, Ic.Warning, "Brush.Warn", $"{t.PercentComplete:0}% done", "Brush.Warn"));
         if (list.Count > 0)
@@ -231,11 +231,11 @@ public sealed class HomeView : UserControl
     {
         var sp = new StackPanel();
         sp.Children.Add(Ui.CardHeader(Ic.Timeline, "All projects", "PREVIEW"));
-        var start = new DateTime(SampleData.Projects.Min(p => p.StartDate).Year, SampleData.Projects.Min(p => p.StartDate).Month, 1);
-        var lastFinish = SampleData.Projects.Max(p => p.FinishDate);
+        var start = new DateTime(ProjectStore.Projects.Min(p => p.StartDate).Year, ProjectStore.Projects.Min(p => p.StartDate).Month, 1);
+        var lastFinish = ProjectStore.Projects.Max(p => p.FinishDate);
         var end = new DateTime(lastFinish.Year, lastFinish.Month, 1).AddMonths(1);
         const double labelW = 170, rowH = 34;
-        var canvas = new Canvas { Height = 26 + SampleData.Projects.Length * rowH, ClipToBounds = true };
+        var canvas = new Canvas { Height = 26 + ProjectStore.Projects.Count * rowH, ClipToBounds = true };
         canvas.SizeChanged += (_, _) =>
         {
             canvas.Children.Clear();
@@ -253,9 +253,9 @@ public sealed class HomeView : UserControl
                 Canvas.SetTop(label, 2);
                 canvas.Children.Add(label);
             }
-            for (int i = 0; i < SampleData.Projects.Length; i++)
+            for (int i = 0; i < ProjectStore.Projects.Count; i++)
             {
-                var p = SampleData.Projects[i];
+                var p = ProjectStore.Projects[i];
                 double y = 26 + i * rowH;
                 var name = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Dot(p.Color, 9).Also(d => d.Margin = new Thickness(0, 0, 8, 0)), Ui.Text(p.Name, size: 13) } };
                 Canvas.SetTop(name, y + 7);

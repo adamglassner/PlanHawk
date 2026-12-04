@@ -15,6 +15,30 @@ public sealed record Link(int PredecessorId, LinkType Type = LinkType.FS, int La
     /// <summary>"3", "6SS", "3FS+15d", like Project's Predecessors column.</summary>
     public string Code => PredecessorId + (Type == LinkType.FS && Lag == 0 ? "" : Type.ToString()) + (Lag == 0 ? "" : (Lag > 0 ? "+" : "") + Lag + "d");
 
+    /// <summary>
+    /// Reads a Predecessors entry like Microsoft Project's: "3", "3, 5", "6SS", "6SS+2", "4FS+15d", "7-1d".
+    /// Commas or semicolons separate links. Returns an error message, or null when it's all good.
+    /// </summary>
+    public static string? ParseList(string text, out Link[] links)
+    {
+        var list = new List<Link>();
+        links = [];
+        foreach (var raw in text.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(raw,
+                @"^(\d+)\s*(FS|SS)?\s*(?:([+-])\s*(\d+)\s*(?:d|days?|wd|edays?)?)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success)
+                return $"\"{raw}\" isn't a predecessor PlanHawk understands. Use a task ID like 3, or 3SS, or 3FS+2d.";
+            int id = int.Parse(m.Groups[1].Value);
+            var type = m.Groups[2].Value.Equals("SS", StringComparison.OrdinalIgnoreCase) ? LinkType.SS : LinkType.FS;
+            int lag = m.Groups[4].Success ? int.Parse(m.Groups[4].Value) * (m.Groups[3].Value == "-" ? -1 : 1) : 0;
+            if (Math.Abs(lag) > 999) return "Lag can be at most 999 working days.";
+            list.Add(new Link(id, type, lag));
+        }
+        links = list.ToArray();
+        return null;
+    }
+
     public string TypeName => Type switch
     {
         LinkType.SS => "Start-to-start",
@@ -27,16 +51,17 @@ public enum TaskState { NotStarted, InProgress, Late, Complete }
 /// <summary>One row of a project. Durations are in working days; 0 means a milestone.</summary>
 public sealed class ProjectTask
 {
-    public required int Id { get; init; }
-    public required string Name { get; init; }
+    /// <summary>Row number (1, 2, 3…), like Microsoft Project's ID column. Renumbered when rows are added or removed.</summary>
+    public int Id { get; set; }
+    public required string Name { get; set; }
     /// <summary>Outline level: 0 is top level, 1 is indented once and so on.</summary>
-    public int Level { get; init; }
-    public int Duration { get; init; }
-    public Link[] Predecessors { get; init; } = [];
-    public string[] Resources { get; init; } = [];
-    /// <summary>Sample data only: this task is behind schedule.</summary>
-    public bool Behind { get; init; }
-    public string Notes { get; init; } = "";
+    public int Level { get; set; }
+    public int Duration { get; set; }
+    public Link[] Predecessors { get; set; } = [];
+    public string[] Resources { get; set; } = [];
+    public string Notes { get; set; } = "";
+    /// <summary>Progress the person entered (0 to 100). Summary tasks work theirs out from the tasks under them.</summary>
+    public double Progress { get; set; }
 
     // ----- Filled in by the scheduler -----
     public Project Project { get; internal set; } = null!;
@@ -48,7 +73,19 @@ public sealed class ProjectTask
     /// <summary>Working-day index just after the last day of work (equals StartIndex for milestones).</summary>
     public int EndIndex { get; internal set; }
     public int TotalSlack { get; internal set; }
-    public double PercentComplete { get; internal set; }
+    public double PercentComplete => IsSummary ? _summaryPercent : Progress;
+    internal double _summaryPercent;
+
+    /// <summary>How far along the task should be by today, from its dates (0 to 100).</summary>
+    public double ExpectedPercent
+    {
+        get
+        {
+            int today = WorkCalendar.WorkdaysBetween(Project.StartDate, DateTime.Today);
+            if (IsMilestone) return Math.Max(0, StartIndex - 1) < today ? 100 : 0;
+            return WorkDays <= 0 ? 0 : Math.Clamp((today - StartIndex) / (double)WorkDays, 0, 1) * 100;
+        }
+    }
 
     public bool IsSummary => Children.Count > 0;
     public bool IsMilestone => Duration == 0 && !IsSummary;
@@ -66,9 +103,11 @@ public sealed class ProjectTask
         get
         {
             if (PercentComplete >= 100) return TaskState.Complete;
-            var today = DateTime.Today;
-            if (Behind && today >= Start) return TaskState.Late;
-            if (Finish < today) return TaskState.Late;
+            if (IsMilestone) return Finish < DateTime.Today ? TaskState.Late : TaskState.NotStarted;
+            // Behind: past its finish date, or clearly less done than its dates say it should be.
+            if (Finish < DateTime.Today) return TaskState.Late;
+            double expected = ExpectedPercent;
+            if (expected >= 20 && PercentComplete < expected * 0.75 && expected - PercentComplete >= 10) return TaskState.Late;
             return PercentComplete > 0 ? TaskState.InProgress : TaskState.NotStarted;
         }
     }
@@ -90,44 +129,252 @@ public sealed class ProjectTask
 /// <summary>A project: an ordered task list on a Monday-to-Friday calendar.</summary>
 public sealed class Project
 {
-    public required string Name { get; init; }
-    public required string Color { get; init; }
-    public string Category { get; init; } = "";
-    public string Manager { get; init; } = "";
-    public string Description { get; init; } = "";
+    public required string Name { get; set; }
+    public required string Color { get; set; }
+    public string Category { get; set; } = "";
+    public string Manager { get; set; } = "";
+    public string Description { get; set; } = "";
     /// <summary>First working day (always a weekday).</summary>
-    public DateTime StartDate { get; init; }
-    public required ProjectTask[] Tasks { get; init; }
+    public DateTime StartDate { get; set; }
+    public List<ProjectTask> Tasks { get; init; } = [];
 
-    public DateTime FinishDate => Tasks.Max(t => t.Finish);
+    public DateTime FinishDate => Tasks.Count == 0 ? StartDate : Tasks.Max(t => t.Finish);
     public ProjectTask[] Leaves => Tasks.Where(t => !t.IsSummary).ToArray();
     public ProjectTask[] Milestones => Tasks.Where(t => t.IsMilestone).ToArray();
     public double PercentComplete { get; private set; }
-    public int WorkDays => Tasks.Max(t => t.EndIndex);
+    public int WorkDays => Tasks.Count == 0 ? 0 : Tasks.Max(t => t.EndIndex);
     public int LateCount => Leaves.Count(t => t.State == TaskState.Late);
     public IEnumerable<(ProjectTask From, ProjectTask To, Link Link)> Links =>
-        from t in Tasks from l in t.Predecessors select (Find(l.PredecessorId), t, l);
+        from t in Tasks from l in t.Predecessors let p = FindOrNull(l.PredecessorId) where p != null select (p, t, l);
 
     public ProjectTask Find(int id) => Tasks.First(t => t.Id == id);
+    public ProjectTask? FindOrNull(int id) => id >= 1 && id <= Tasks.Count && Tasks[id - 1].Id == id ? Tasks[id - 1] : Tasks.FirstOrDefault(t => t.Id == id);
+
+    /// <summary>Every resource name used in the project, for suggestions.</summary>
+    public string[] ResourceNames => Tasks.SelectMany(t => t.Resources).Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(r => r).ToArray();
+
+    /// <summary>
+    /// Changes the task list (insert, delete, move, indent…) and keeps every link pointing at the same task even though
+    /// the ID numbers change. Links to deleted tasks are dropped. Reschedules afterwards.
+    /// </summary>
+    public void Edit(Action<List<ProjectTask>> change)
+    {
+        var refs = Tasks.ToDictionary(t => t, t => t.Predecessors
+            .Select(l => (Task: FindOrNull(l.PredecessorId), l.Type, l.Lag)).Where(x => x.Task != null).ToList());
+        change(Tasks);
+        for (int i = 0; i < Tasks.Count; i++) Tasks[i].Id = i + 1;
+        var alive = Tasks.ToHashSet();
+        foreach (var t in Tasks)
+            if (refs.TryGetValue(t, out var links))
+                t.Predecessors = links.Where(x => alive.Contains(x.Task!)).Select(x => new Link(x.Task!.Id, x.Type, x.Lag)).ToArray();
+        Schedule();
+        // A task can't wait for its own summary task or the tasks inside it (indenting can make that happen).
+        int dropped = 0;
+        foreach (var t in Tasks)
+        {
+            var keep = t.Predecessors.Where(l => Find(l.PredecessorId) is var p && !t.Descendants.Contains(p) && !IsAncestor(p, t)).ToArray();
+            dropped += t.Predecessors.Length - keep.Length;
+            t.Predecessors = keep;
+        }
+        if (dropped > 0) Schedule();
+        LastDroppedLinks = dropped;
+    }
+
+    /// <summary>How many links the last <see cref="Edit"/> had to remove (shown in a message).</summary>
+    public int LastDroppedLinks { get; private set; }
+
+    private static bool IsAncestor(ProjectTask a, ProjectTask t)
+    {
+        for (var x = t.Parent; x != null; x = x.Parent) if (x == a) return true;
+        return false;
+    }
+
+    private int IndexOf(ProjectTask t) => Tasks.IndexOf(t);
+
+    /// <summary>The task and every task indented under it, in order.</summary>
+    private List<ProjectTask> Subtree(ProjectTask t) => [t, .. t.Descendants];
+
+    // ===== Editing (used by the toolbar, dialogs and keyboard; the self-test calls these directly) =====
+
+    /// <summary>Where a new task goes: below the selected task (as the first subtask when a summary is selected), or at the end.</summary>
+    public (int Index, int Level) InsertPosition(ProjectTask? selected)
+    {
+        if (selected == null || !Tasks.Contains(selected)) return (Tasks.Count, 0);
+        int i = IndexOf(selected);
+        return selected.IsSummary ? (i + 1, selected.Level + 1) : (i + 1, selected.Level);
+    }
+
+    public ProjectTask InsertTask(ProjectTask? selected, string name, int duration)
+    {
+        var (index, level) = InsertPosition(selected);
+        var task = new ProjectTask { Name = name, Duration = duration, Level = level };
+        Edit(list => list.Insert(index, task));
+        return task;
+    }
+
+    /// <summary>Microsoft Project's "Insert summary task": a new summary goes where the task was, with the task (and its subtasks) under it.</summary>
+    public ProjectTask InsertSummary(ProjectTask? selected, string name = "New summary task")
+    {
+        if (selected == null || !Tasks.Contains(selected))
+            return InsertTask(null, name, 1);
+        var moving = Subtree(selected);
+        var summary = new ProjectTask { Name = name, Duration = 1, Level = selected.Level };
+        Edit(list =>
+        {
+            list.Insert(list.IndexOf(selected), summary);
+            foreach (var t in moving) t.Level++;
+        });
+        return summary;
+    }
+
+    public void UpdateTask(ProjectTask t, string name, int duration, double progress, Link[] links, string[] resources, string notes)
+    {
+        t.Name = name;
+        if (!t.IsSummary) t.Duration = duration;
+        t.Predecessors = links;
+        t.Resources = resources;
+        t.Notes = notes;
+        Schedule();
+        SetProgress(t, progress);
+    }
+
+    /// <summary>Deletes the task and everything indented under it. Returns how many rows went.</summary>
+    public int DeleteTask(ProjectTask t)
+    {
+        var gone = Subtree(t).ToHashSet();
+        Edit(list => list.RemoveAll(gone.Contains));
+        return gone.Count;
+    }
+
+    /// <summary>Indents the task (and its subtasks) one level, so the task above becomes its summary. Returns why not, or null.</summary>
+    public string? Indent(ProjectTask t)
+    {
+        int i = IndexOf(t);
+        if (i <= 0) return "The first task can't be indented: there's nothing above it to go under.";
+        if (Tasks[i - 1].Level < t.Level) return $"\"{t.Name}\" is already indented as far as it can go.";
+        var moving = Subtree(t);
+        Edit(_ => { foreach (var x in moving) x.Level++; });
+        return null;
+    }
+
+    /// <summary>Outdents the task (and its subtasks) one level. Tasks below it at its old level become its subtasks, like in Project.</summary>
+    public string? Outdent(ProjectTask t)
+    {
+        if (t.Level == 0) return $"\"{t.Name}\" is already at the top level.";
+        var moving = Subtree(t);
+        Edit(_ => { foreach (var x in moving) x.Level--; });
+        return null;
+    }
+
+    /// <summary>Links the task to the one above it (finish-to-start). Returns why not, or null.</summary>
+    public string? LinkToAbove(ProjectTask t)
+    {
+        int i = IndexOf(t);
+        if (i <= 0) return "There's no task above this one to link to.";
+        var above = Tasks[i - 1];
+        if (t.Predecessors.Any(l => l.PredecessorId == above.Id)) return $"\"{t.Name}\" already waits for \"{above.Name}\".";
+        var links = t.Predecessors.Append(new Link(above.Id)).ToArray();
+        if (CheckLinks(t, links) is { } error) return error;
+        t.Predecessors = links;
+        Schedule();
+        return null;
+    }
+
+    /// <summary>Removes every link to and from the task. Returns how many links went.</summary>
+    public int Unlink(ProjectTask t)
+    {
+        int count = t.Predecessors.Length;
+        t.Predecessors = [];
+        foreach (var other in Tasks)
+        {
+            var keep = other.Predecessors.Where(l => l.PredecessorId != t.Id).ToArray();
+            count += other.Predecessors.Length - keep.Length;
+            other.Predecessors = keep;
+        }
+        Schedule();
+        return count;
+    }
+
+    /// <summary>Sets % complete. On a summary task it sets every task under it; milestones are either done or not.</summary>
+    public void SetProgress(ProjectTask t, double percent)
+    {
+        percent = Math.Clamp(Math.Round(percent), 0, 100);
+        foreach (var x in t.IsSummary ? t.Descendants.Where(d => !d.IsSummary) : new[] { t })
+            x.Progress = x.IsMilestone ? (percent > 0 ? 100 : 0) : percent;
+        Schedule();
+    }
+
+    /// <summary>The leaf tasks a task stands for (itself, or everything under a summary).</summary>
+    private static IEnumerable<ProjectTask> LeavesOf(ProjectTask t) => t.IsSummary ? t.Descendants.Where(d => !d.IsSummary) : new[] { t };
+
+    /// <summary>
+    /// Why <paramref name="links"/> can't be the predecessors of <paramref name="task"/>, or null when they can.
+    /// Catches unknown IDs, linking to itself or its own summary/subtasks, and loops (A waits for B waits for A).
+    /// </summary>
+    public string? CheckLinks(ProjectTask task, IReadOnlyList<Link> links)
+    {
+        foreach (var l in links)
+        {
+            var p = FindOrNull(l.PredecessorId);
+            if (p == null) return $"There's no task {l.PredecessorId} in this project.";
+            if (p == task) return "A task can't depend on itself.";
+            for (var a = task.Parent; a != null; a = a.Parent)
+                if (a == p) return $"\"{task.Name}\" is inside \"{p.Name}\", so it can't wait for it.";
+            if (task.Descendants.Contains(p)) return $"\"{p.Name}\" is inside \"{task.Name}\", so it can't be its predecessor.";
+            if (links.Count(x => x.PredecessorId == l.PredecessorId) > 1) return $"Task {l.PredecessorId} is listed twice.";
+        }
+        // Loop check on the leaf tasks, with the new links in place of the old ones.
+        var edges = new Dictionary<ProjectTask, List<ProjectTask>>();
+        void Add(ProjectTask from, ProjectTask to)
+        {
+            foreach (var a in LeavesOf(from))
+            {
+                if (!edges.TryGetValue(a, out var list)) edges[a] = list = [];
+                list.AddRange(LeavesOf(to));
+            }
+        }
+        foreach (var t in Tasks)
+            foreach (var l in t == task ? links : t.Predecessors)
+                if (FindOrNull(l.PredecessorId) is { } p) Add(p, t);
+        // Summary predecessors hold back every task under the summary.
+        var state = new Dictionary<ProjectTask, int>();
+        bool Loops(ProjectTask n)
+        {
+            if (state.TryGetValue(n, out int s)) return s == 1;
+            state[n] = 1;
+            foreach (var next in edges.GetValueOrDefault(n) ?? new List<ProjectTask>()) if (Loops(next)) return true;
+            state[n] = 2;
+            return false;
+        }
+        foreach (var n in edges.Keys) if (Loops(n)) return "That would make a loop: these tasks would end up waiting for each other.";
+        return null;
+    }
 
     public DateTime DateOf(int workdayIndex) => WorkCalendar.AddWorkdays(StartDate, workdayIndex);
 
-    /// <summary>Works out outline, dates, critical path and progress. Called once by <see cref="SampleData"/>.</summary>
-    internal Project Schedule()
+    /// <summary>Works out outline, dates, critical path and progress. Called after every change.</summary>
+    public Project Schedule()
     {
         // Outline: a task is the parent of the indented tasks under it.
+        foreach (var t in Tasks) { t.Parent = null; t.Children.Clear(); t.Successors.Clear(); }
         var stack = new Stack<ProjectTask>();
-        foreach (var t in Tasks)
+        for (int i = 0; i < Tasks.Count; i++)
         {
+            var t = Tasks[i];
+            t.Id = i + 1;
             t.Project = this;
             while (stack.Count > 0 && stack.Peek().Level >= t.Level) stack.Pop();
             if (stack.Count > 0) { t.Parent = stack.Peek(); t.Parent.Children.Add(t); }
             stack.Push(t);
         }
         foreach (var t in Tasks)
+        {
+            t.Predecessors = t.Predecessors.Where(l => FindOrNull(l.PredecessorId) is { } p && p != t).ToArray();
             foreach (var l in t.Predecessors) Find(l.PredecessorId).Successors.Add((t, l));
+        }
 
         var leaves = Leaves;
+        if (leaves.Length == 0) { PercentComplete = 0; return this; }
         // Forward pass (repeat until nothing moves, so the order of the list doesn't matter).
         for (int pass = 0; pass < leaves.Length + 1; pass++)
         {
@@ -157,27 +404,20 @@ public sealed class Project
             foreach (var t in Enumerable.Reverse(leaves))
             {
                 int lateEnd = end;
-                foreach (var (succ, l) in SuccessorLeaves(t))
-                    lateEnd = Math.Min(lateEnd, l.Type == LinkType.SS ? lateStart[succ] - l.Lag + t.Duration : lateStart[succ] - l.Lag);
+                // Links from this task, and from the summary tasks it sits in, hold it back.
+                for (var x = t; x != null; x = x.Parent)
+                    foreach (var (succ, l) in SuccessorLeaves(x))
+                        if (lateStart.TryGetValue(succ, out int ls))
+                            lateEnd = Math.Min(lateEnd, l.Type == LinkType.SS ? ls - l.Lag + t.Duration : ls - l.Lag);
                 if (lateStart[t] != lateEnd - t.Duration) { lateStart[t] = lateEnd - t.Duration; moved = true; }
             }
             if (!moved) break;
         }
         foreach (var t in leaves) t.TotalSlack = lateStart[t] - t.StartIndex;
 
-        // Progress from today's date, so the sample always looks current.
-        int todayIndex = WorkCalendar.WorkdaysBetween(StartDate, DateTime.Today);
-        foreach (var t in leaves)
-        {
-            double expected = t.Duration == 0
-                ? (Math.Max(0, t.StartIndex - 1) < todayIndex ? 100 : 0)
-                : Math.Clamp((todayIndex - t.StartIndex) / (double)t.Duration, 0, 1) * 100;
-            if (t.Behind && expected < 100) expected *= 0.5;
-            else if (t.Behind) expected = 60;
-            t.PercentComplete = Math.Round(expected / 5) * 5;
-        }
-        foreach (var s in Tasks.Where(t => t.IsSummary).Reverse())
-            s.PercentComplete = Weighted(s.Descendants.Where(d => !d.IsSummary));
+        foreach (var t in leaves) t.Progress = Math.Clamp(Math.Round(t.Progress), 0, 100);
+        foreach (var s in Tasks.Where(t => t.IsSummary))
+            s._summaryPercent = Weighted(s.Descendants.Where(d => !d.IsSummary));
         PercentComplete = Weighted(leaves);
         return this;
     }
@@ -185,6 +425,7 @@ public sealed class Project
     private static double Weighted(IEnumerable<ProjectTask> tasks)
     {
         var list = tasks.Where(t => t.Duration > 0).ToList();
+        if (list.Count == 0) { var all = tasks.ToList(); return all.Count == 0 ? 0 : Math.Round(all.Average(t => t.PercentComplete)); }
         double days = list.Sum(t => t.Duration);
         return days == 0 ? 0 : Math.Round(list.Sum(t => t.PercentComplete * t.Duration) / days);
     }
@@ -259,34 +500,29 @@ public static class WorkCalendar
 }
 
 /// <summary>
-/// Sample projects shown while PlanHawk is a shell, so the layout can be judged with realistic content.
-/// Dates are relative to today; nothing is saved.
+/// The three example projects PlanHawk creates the very first time it runs, so there's something to look at.
+/// Dates are relative to the day they're created; after that they're ordinary saved projects.
 /// </summary>
-public static class SampleData
+public static class StarterProjects
 {
-    private static ProjectTask T(int id, string name, int level, int days, string preds = "", string res = "", bool behind = false, string notes = "") => new()
+    private static readonly HashSet<string> BehindNames = [];
+
+    private static ProjectTask T(int id, string name, int level, int days, string preds = "", string res = "", bool behind = false, string notes = "") => new ProjectTask
     {
         Id = id, Name = name, Level = level, Duration = days, Predecessors = ParseLinks(preds),
-        Resources = res.Length == 0 ? [] : res.Split(',', StringSplitOptions.TrimEntries), Behind = behind, Notes = notes,
-    };
+        Resources = res.Length == 0 ? [] : res.Split(',', StringSplitOptions.TrimEntries), Notes = notes,
+    }.Also(t => { if (behind) BehindNames.Add(name); });
+
+    private static ProjectTask Also(this ProjectTask t, Action<ProjectTask> a) { a(t); return t; }
 
     private static ProjectTask S(int id, string name, int level = 0, string preds = "") => T(id, name, level, 0, preds);
 
-    /// <summary>"3, 6SS+2, 4FS+15" → links.</summary>
-    private static Link[] ParseLinks(string text) => text.Length == 0 ? [] : text.Split(',', StringSplitOptions.TrimEntries).Select(code =>
-    {
-        int i = 0;
-        while (i < code.Length && char.IsDigit(code[i])) i++;
-        int id = int.Parse(code[..i]);
-        var rest = code[i..];
-        var type = rest.StartsWith("SS") ? LinkType.SS : LinkType.FS;
-        if (rest.StartsWith("SS") || rest.StartsWith("FS")) rest = rest[2..];
-        return new Link(id, type, rest.Length == 0 ? 0 : int.Parse(rest));
-    }).ToArray();
+    public static Link[] ParseLinks(string text) => Link.ParseList(text, out var links) is { } error ? throw new FormatException(error) : links;
 
     private static DateTime WeeksAgo(int weeks) => WorkCalendar.MondayOf(DateTime.Today).AddDays(-7 * weeks);
 
-    public static readonly Project[] Projects =
+    /// <summary>Builds fresh copies of the starter projects, with progress filled in up to today.</summary>
+    public static List<Project> Create() =>
     [
         new Project
         {
@@ -317,7 +553,7 @@ public static class SampleData
                 T(20, "Installer and launcher entry", 1, 2, "15", "Leo Park"),
                 T(21, "PlanHawk 1.0 released", 1, 0, "19, 20"),
             ],
-        }.Schedule(),
+        }.Schedule().Seed(),
         new Project
         {
             Name = "Kitchen remodel", Color = "#F2A93B", Category = "Home", Manager = "Contractor",
@@ -343,7 +579,7 @@ public static class SampleData
                 T(16, "Hook up appliances", 1, 1, "14", "Plumber, Electrician"),
                 T(17, "Kitchen done!", 1, 0, "15, 16"),
             ],
-        }.Schedule(),
+        }.Schedule().Seed(),
         new Project
         {
             Name = "Family reunion", Color = "#7C5CFF", Category = "Personal", Manager = "Family",
@@ -362,10 +598,18 @@ public static class SampleData
                 T(9, "Photo slideshow", 0, 5, "4SS+5", "Family"),
                 T(10, "Reunion day", 0, 0, "7, 8, 9FS+3"),
             ],
-        }.Schedule(),
+        }.Schedule().Seed(),
     ];
 
-    public static IEnumerable<ProjectTask> AllTasks => Projects.SelectMany(p => p.Tasks);
-
-    public static IEnumerable<ProjectTask> AllLeaves => Projects.SelectMany(p => p.Leaves);
+    /// <summary>Progress as if work had gone to plan, with a couple of tasks behind so the views have something to show.</summary>
+    private static Project Seed(this Project p)
+    {
+        foreach (var t in p.Leaves)
+        {
+            double expected = t.ExpectedPercent;
+            if (BehindNames.Contains(t.Name) && !t.IsMilestone) expected = expected >= 100 ? 60 : expected * 0.5;
+            t.Progress = Math.Round(expected / 5) * 5;
+        }
+        return p.Schedule();
+    }
 }

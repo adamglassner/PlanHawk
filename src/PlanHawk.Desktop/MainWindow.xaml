@@ -56,7 +56,7 @@
                             </StackPanel>
                             <TextBlock x:Name="SyncDetail" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" LineHeight="17"
                                        Foreground="{DynamicResource Brush.SidebarMuted}"
-                                       Text="Sample projects only. Saving, opening .mpp files and PlanHawk Server sync are coming soon." />
+                                       Text="Projects save automatically. Opening .mpp files, resources and PlanHawk Server sync are coming soon." />
                         </StackPanel>
                     </Border>
                     <Button x:Name="ThemeButton" Style="{StaticResource SidebarButton}" Click="Theme_Click">

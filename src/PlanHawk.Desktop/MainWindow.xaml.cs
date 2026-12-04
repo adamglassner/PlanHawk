@@ -19,11 +19,12 @@ public partial class MainWindow : Window
     private ProjectTask? _pendingTask;
 
     /// <summary>The project the Gantt chart, Tasks and Dependencies pages show.</summary>
-    public Project CurrentProject { get; private set; } = SampleData.Projects[0];
+    public Project CurrentProject { get; private set; } = ProjectStore.Projects[0];
 
     public MainWindow()
     {
         InitializeComponent();
+        ProjectStore.Changed += OnProjectsChanged;
         Instance = this;
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); HideToast(); };
 
@@ -144,7 +145,7 @@ public partial class MainWindow : Window
     private void BuildProjectList()
     {
         ProjectList.Children.Clear();
-        foreach (var project in SampleData.Projects)
+        foreach (var project in ProjectStore.Projects)
         {
             bool current = project == CurrentProject && _currentKey is "gantt" or "dependencies";
             var row = new DockPanel();
@@ -158,7 +159,7 @@ public partial class MainWindow : Window
             {
                 Style = (Style)FindResource("SidebarButton"), Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(14, 8, 14, 8),
-                ToolTip = $"{project.Category} · {project.Tasks.Length} tasks · {WorkCalendar.Short(project.StartDate)} to {WorkCalendar.Short(project.FinishDate)}",
+                ToolTip = $"{project.Category} · {project.Tasks.Count} tasks · {WorkCalendar.Short(project.StartDate)} to {WorkCalendar.Short(project.FinishDate)}",
             };
             if (current) b.SetResourceReference(BackgroundProperty, "Brush.SidebarSelected");
             System.Windows.Automation.AutomationProperties.SetName(b, project.Name);
@@ -169,8 +170,42 @@ public partial class MainWindow : Window
 
     // ----- Sidebar buttons -----
 
-    private void NewTask_Click(object sender, RoutedEventArgs e) => Toaster.Soon("Adding tasks");
-    private void NewProject_Click(object sender, RoutedEventArgs e) => Toaster.Soon("New projects");
+    private void NewTask_Click(object sender, RoutedEventArgs e) => NewTask();
+    private void NewProject_Click(object sender, RoutedEventArgs e) => TaskActions.NewProject();
+
+    /// <summary>Adds a task to the current project: opens the Gantt chart and inserts it below the selected task.</summary>
+    public void NewTask()
+    {
+        if (CurrentPage is not GanttView) OpenProject(CurrentProject, "gantt");
+        Dispatcher.BeginInvoke(() => (CurrentPage as GanttView)?.AddTask(), DispatcherPriority.Loaded);
+    }
+
+    private void OnProjectsChanged(object? sender, EventArgs e)
+    {
+        if (!ProjectStore.Projects.Contains(CurrentProject))
+        {
+            CurrentProject = ProjectStore.Projects[0];
+            if (_currentKey is "gantt" or "dependencies") OpenProject(CurrentProject, _currentKey);
+        }
+        BuildProjectList();
+    }
+
+    private System.Windows.Shapes.Rectangle? _dim;
+    private int _dimCount;
+
+    /// <summary>Darkens the window behind a dialog.</summary>
+    public void SetDimmed(bool on)
+    {
+        _dimCount = Math.Max(0, _dimCount + (on ? 1 : -1));
+        if (_dim == null)
+        {
+            _dim = new System.Windows.Shapes.Rectangle { Fill = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(6, 14, 16)), Opacity = 0, IsHitTestVisible = false };
+            Grid.SetColumnSpan(_dim, 2);
+            ((Grid)Content).Children.Add(_dim);
+        }
+        double target = _dimCount > 0 ? (App.IsDark ? 0.55 : 0.38) : 0;
+        _dim.BeginAnimation(OpacityProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(170)));
+    }
     private void Search_Click(object sender, MouseButtonEventArgs e) => Toaster.Soon("Search");
     private void Settings_Click(object sender, RoutedEventArgs e) => GoTo("settings");
     private void Theme_Click(object sender, RoutedEventArgs e) => App.SetThemePreference(App.IsDark ? AppTheme.Light : AppTheme.Dark);
@@ -181,7 +216,7 @@ public partial class MainWindow : Window
         {
             switch (e.Key)
             {
-                case Key.N: Toaster.Soon("Adding tasks"); e.Handled = true; break;
+                case Key.N: NewTask(); e.Handled = true; break;
                 case Key.F: Toaster.Soon("Search"); e.Handled = true; break;
                 case Key.OemComma: GoTo("settings"); e.Handled = true; break;
             }

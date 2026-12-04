@@ -22,7 +22,8 @@ public sealed class AppSettings
     public double? WindowHeight { get; set; }
     public bool WindowMaximized { get; set; }
 
-    public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PlanHawk");
+    /// <summary>The PlanHawk data folder (settings and projects). Automated test runs use a temporary folder.</summary>
+    public static string Root { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PlanHawk");
     private static string FilePath => Path.Combine(Root, "settings.json");
 
     public static AppSettings Load()

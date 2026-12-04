@@ -2,12 +2,13 @@ using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using PlanHawk.Models;
+using PlanHawk.Services;
 using PlanHawk.Views;
 
 namespace PlanHawk.Services;
 
 /// <summary>
-/// <c>PlanHawk.exe --self-test &lt;file&gt;</c>: opens every page in light and dark mode, every sample project and task, writes PASS/FAIL lines to the file and exits with the number of failures. Used by CI.
+/// <c>PlanHawk.exe --self-test &lt;file&gt;</c>: opens every page in light and dark mode and every starter project and task, then adds, edits, links, indents, saves and deletes tasks and projects in a temporary folder; writes PASS/FAIL lines to the file and exits with the number of failures. Used by CI.
 /// </summary>
 public static class SelfTest
 {
@@ -50,7 +51,7 @@ public static class SelfTest
                     if (window.CurrentPage == null) throw new InvalidOperationException("no page shown");
                 });
             }
-            foreach (var project in SampleData.Projects)
+            foreach (var project in ProjectStore.Projects)
             {
                 await Check($"{mode}: Gantt chart for {project.Name}", async () =>
                 {
@@ -103,8 +104,8 @@ public static class SelfTest
                 window.GoTo("tasks", force: true);
                 await Idle();
                 var view = window.CurrentPage as TasksView ?? throw new InvalidOperationException("Tasks page not shown");
-                if (view.RowCount != SampleData.AllLeaves.Count()) throw new InvalidOperationException($"{view.RowCount} rows, expected {SampleData.AllLeaves.Count()}");
-                foreach (var p in SampleData.Projects)
+                if (view.RowCount != ProjectStore.AllLeaves.Count()) throw new InvalidOperationException($"{view.RowCount} rows, expected {ProjectStore.AllLeaves.Count()}");
+                foreach (var p in ProjectStore.Projects)
                 {
                     view.SetProjectFilter(p);
                     if (view.RowCount != p.Leaves.Length) throw new InvalidOperationException($"filter {p.Name}: {view.RowCount} rows");
@@ -116,15 +117,206 @@ public static class SelfTest
             });
             await Check($"{mode}: open a task from Tasks", async () =>
             {
-                var task = SampleData.Projects[1].Leaves[3];
+                var task = ProjectStore.Projects[1].Leaves[3];
                 window.OpenTask(task);
                 await Idle();
                 if ((window.CurrentPage as GanttView)?.Selected != task) throw new InvalidOperationException("task not selected on the Gantt chart");
             });
             await Check($"{mode}: toast", async () => { Toaster.Soon("Self-test"); await Idle(); });
         }
+        await EditingTests(window);
         Lines.Add(_failures == 0 ? "ALL PASSED" : $"{_failures} FAILED");
         try { File.WriteAllLines(OutputFile!, Lines); } catch { /* nothing else we can do */ }
         return _failures;
+    }
+
+    private static void Expect(bool ok, string message)
+    {
+        if (!ok) throw new InvalidOperationException(message);
+    }
+
+    /// <summary>The 0.2.0 features: projects, adding/editing/deleting tasks, indent/outdent, links, progress and saving.</summary>
+    private static async Task EditingTests(MainWindow window)
+    {
+        App.ApplyTheme(AppTheme.Light);
+        Project p = null!;
+        GanttView view = null!;
+        ProjectTask a = null!, b = null!, c = null!;
+
+        await Check("starter projects were created and saved", () =>
+        {
+            Expect(ProjectStore.Projects.Count == 3, $"{ProjectStore.Projects.Count} projects");
+            Expect(File.Exists(ProjectStore.FilePath), "projects.json missing");
+            Expect(ProjectStore.ReadBack().Count == 3, "saved file doesn't have the starter projects");
+            return Task.CompletedTask;
+        });
+
+        await Check("predecessor text is read like Microsoft Project's", () =>
+        {
+            Expect(Link.ParseList("3, 6ss+2, 4FS+15d; 7-1d", out var links) == null, "valid list rejected");
+            Expect(links.Length == 4 && links[1] == new Link(6, LinkType.SS, 2) && links[2] == new Link(4, LinkType.FS, 15) && links[3] == new Link(7, LinkType.FS, -1), "parsed wrong");
+            Expect(Link.ParseList("three", out _) != null, "nonsense accepted");
+            Expect(Link.ParseList("", out var none) == null && none.Length == 0, "empty not accepted");
+            return Task.CompletedTask;
+        });
+
+        await Check("new project", async () =>
+        {
+            int before = ProjectStore.Projects.Count;
+            p = ProjectStore.AddProject("Self-test project", ProjectStore.NextColor(), WorkCalendar.MondayOf(DateTime.Today), "Test", "Tester", "Made by the self-test");
+            Expect(ProjectStore.Projects.Count == before + 1, "not added");
+            Expect(p.Tasks.Count == 1 && p.Tasks[0].Name == "First task", "should start with one task");
+            window.OpenProject(p, "gantt");
+            await Idle();
+            view = window.CurrentPage as GanttView ?? throw new InvalidOperationException("Gantt chart not shown");
+            Expect(view.Project == p, "wrong project on the Gantt chart");
+        });
+
+        await Check("add tasks and edit them", async () =>
+        {
+            a = p.Tasks[0];
+            p.UpdateTask(a, "Plan", 3, 0, [], ["Sam"], "First things first");
+            view.Select(a);
+            b = view.AddTask() ?? throw new InvalidOperationException("no task added");
+            p.UpdateTask(b, "Build", 5, 0, [], ["Sam", "Lee"], "");
+            c = view.AddTask() ?? throw new InvalidOperationException("no task added");
+            p.UpdateTask(c, "Ship it", 0, 0, [], [], "");
+            ProjectStore.Commit(p);
+            await Idle();
+            Expect(string.Join(",", p.Tasks.Select(t => t.Name)) == "Plan,Build,Ship it", "wrong order: " + string.Join(",", p.Tasks.Select(t => t.Name)));
+            Expect(p.Tasks.Select(t => t.Id).SequenceEqual([1, 2, 3]), "IDs not renumbered");
+            Expect(c.IsMilestone && view.VisibleTasks.Count == 3, "milestone or rows wrong");
+            Expect(view.Selected == c, "new task not selected");
+        });
+
+        await Check("link to the task above, and loops are refused", async () =>
+        {
+            view.Select(b);
+            view.LinkSelected();
+            view.Select(c);
+            view.LinkSelected();
+            await Idle();
+            Expect(b.Predecessors.Single().PredecessorId == a.Id && c.Predecessors.Single().PredecessorId == b.Id, "links not added");
+            Expect(b.StartIndex == a.EndIndex && c.StartIndex == b.EndIndex, "not rescheduled");
+            Expect(p.CheckLinks(a, [new Link(c.Id)]) != null, "loop allowed");
+            Expect(p.CheckLinks(a, [new Link(a.Id)]) != null, "self link allowed");
+            Expect(p.CheckLinks(a, [new Link(99)]) != null, "missing task allowed");
+            Expect(p.LinkToAbove(c) != null, "duplicate link allowed");
+        });
+
+        await Check("progress", async () =>
+        {
+            view.Select(a);
+            view.SetSelectedProgress(100);
+            view.Select(b);
+            view.SetSelectedProgress(50);
+            await Idle();
+            Expect(a.PercentComplete == 100 && a.State == TaskState.Complete, "a not complete");
+            Expect(b.PercentComplete == 50, "b not 50%");
+            Expect(p.PercentComplete == Math.Round((100 * 3 + 50 * 5) / 8.0), $"project % is {p.PercentComplete}");
+        });
+
+        await Check("indent and outdent (summary tasks)", async () =>
+        {
+            view.Select(b);
+            view.IndentSelected();
+            await Idle();
+            Expect(a.IsSummary && b.Parent == a, "Build should be under Plan");
+            Expect(p.LastDroppedLinks == 1 && b.Predecessors.Length == 0, "link to its own summary should be dropped");
+            Expect(a.PercentComplete == 50, "summary progress should come from its tasks");
+            view.Select(c);
+            view.IndentSelected();
+            Expect(c.Parent == a, "Ship it should be under Plan");
+            view.SetSelectedProgress(0);
+            view.Select(a);
+            view.SetSelectedProgress(100);
+            Expect(b.Progress == 100 && c.Progress == 100, "summary progress should set its tasks");
+            view.Select(c);
+            view.OutdentSelected();
+            Expect(c.Level == 0 && c.Parent == null, "outdent failed");
+            view.Select(a);
+            view.ToggleCollapse(a);
+            Expect(view.VisibleTasks.Count == 2, "collapse after indent");
+            view.ToggleCollapse(a);
+            Expect(p.Indent(p.Tasks[0]) != null, "first task indented");
+            await Idle();
+        });
+
+        await Check("insert milestone and summary task", async () =>
+        {
+            view.Select(c);
+            var m = view.AddTask(milestone: true) ?? throw new InvalidOperationException("no milestone");
+            Expect(m.IsMilestone && m.Id == 4, "milestone wrong");
+            view.Select(c);
+            var s = view.AddSummary() ?? throw new InvalidOperationException("no summary");
+            Expect(s.IsSummary && c.Parent == s && s.Id == 3, "summary should sit where Ship it was, with Ship it under it");
+            Expect(c.Predecessors.Single().PredecessorId == b.Id, "link should follow the renumbering");
+            await Idle();
+        });
+
+        await Check("unlink", () =>
+        {
+            Expect(p.Unlink(c) == 1 && c.Predecessors.Length == 0, "unlink failed");
+            p.UpdateTask(c, c.Name, c.Duration, 0, [new Link(b.Id, LinkType.SS, 2)], [], "");
+            Expect(c.StartIndex == b.StartIndex + 2, "SS+2 not scheduled");
+            ProjectStore.Commit(p);
+            return Task.CompletedTask;
+        });
+
+        await Check("saved to disk and read back", () =>
+        {
+            var back = ProjectStore.ReadBack().FirstOrDefault(x => x.Name == "Self-test project") ?? throw new InvalidOperationException("project not saved");
+            Expect(string.Join("|", back.Tasks.Select(t => $"{t.Name}:{t.Level}:{t.Duration}:{t.PredecessorText}:{t.Progress}:{t.ResourceText}")) ==
+                   string.Join("|", p.Tasks.Select(t => $"{t.Name}:{t.Level}:{t.Duration}:{t.PredecessorText}:{t.Progress}:{t.ResourceText}")), "saved tasks differ");
+            Expect(back.Tasks[0].Notes == "First things first" && back.StartDate == p.StartDate && back.Color == p.Color, "project details differ");
+            return Task.CompletedTask;
+        });
+
+        await Check("delete a task keeps the other links right", async () =>
+        {
+            view.Select(b);
+            view.DeleteSelected();
+            await Idle();
+            Expect(!p.Tasks.Contains(b) && p.Tasks.Select(t => t.Id).SequenceEqual(Enumerable.Range(1, p.Tasks.Count)), "not deleted or not renumbered");
+            Expect(c.Predecessors.Length == 0, "link to a deleted task should go");
+            int rows = p.Tasks.Count;
+            var summary = p.Tasks.First(t => t.IsSummary && t != a);
+            int under = summary.Descendants.Count();
+            Expect(TaskActions.Delete(summary), "summary not deleted");
+            Expect(p.Tasks.Count == rows - under - 1, "summary's tasks should go with it");
+            while (p.Tasks.Count > 1) p.DeleteTask(p.Tasks[^1]);
+            Expect(!TaskActions.Delete(p.Tasks[0]), "deleted the last task");
+        });
+
+        await Check("dialogs open and close", async () =>
+        {
+            var task = ProjectStore.Projects[0].Find(13);
+            foreach (var d in new DialogShell[] { new TaskDialog(task, isNew: false), new TaskDialog(ProjectStore.Projects[0].Find(9), isNew: false), new ProjectDialog(ProjectStore.Projects[0]), new ProjectDialog(null), new ConfirmDialog("Delete project?", "Sure?", "Delete") })
+            {
+                d.Show();
+                await Idle();
+                d.Close();
+            }
+        });
+
+        await Check("edit and delete a project", async () =>
+        {
+            p.Name = "Renamed by the self-test";
+            ProjectStore.Commit(p);
+            Expect(ProjectStore.ReadBack().Any(x => x.Name == "Renamed by the self-test"), "rename not saved");
+            Expect(TaskActions.DeleteProject(p), "not deleted");
+            await Idle();
+            Expect(!ProjectStore.Projects.Contains(p) && !ProjectStore.ReadBack().Any(x => x.Name == "Renamed by the self-test"), "still there");
+            Expect(window.CurrentProject != p && window.CurrentPage is GanttView g && g.Project == ProjectStore.Projects[0], "main window kept the deleted project");
+        });
+
+        await Check("pages still work after editing", async () =>
+        {
+            foreach (var module in ModuleCatalog.All)
+            {
+                window.GoTo(module.Key, force: true);
+                await Idle();
+            }
+        });
     }
 }

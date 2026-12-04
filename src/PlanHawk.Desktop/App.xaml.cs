@@ -60,7 +60,14 @@ public partial class App : Application
             listener.Start();
         }
 
+        // Automated test runs work in a fresh temporary folder so they never touch real projects.
+        if (SelfTest.IsRunning || Screenshots.IsRunning)
+        {
+            AppSettings.Root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"PlanHawk-test-{Environment.ProcessId}");
+            try { if (System.IO.Directory.Exists(AppSettings.Root)) System.IO.Directory.Delete(AppSettings.Root, true); } catch { /* fresh enough */ }
+        }
         Settings = AppSettings.Load();
+        ProjectStore.Load();
         ApplyTheme(Settings.Theme);
 
         // Last-resort safety net: report unexpected errors instead of closing the app.

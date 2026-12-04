@@ -55,6 +55,8 @@ public sealed class NetworkView : UserControl
 
         _canvas.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == _canvas) Select(null); };
         Loaded += (_, _) => { if (Selected != null) Select(Selected); };
+        ProjectStore.Changed += OnProjectsChanged;
+        Unloaded += (_, _) => ProjectStore.Changed -= OnProjectsChanged;
         ShowProject(project);
         if (select != null) Select(select.IsSummary ? select.Descendants.FirstOrDefault(d => !d.IsSummary) : select);
     }
@@ -86,6 +88,29 @@ public sealed class NetworkView : UserControl
         }
     }
 
+    private void OnProjectsChanged(object? sender, EventArgs e)
+    {
+        if (!ProjectStore.Projects.Contains(Project)) return;
+        var keep = Selected != null && Project.Tasks.Contains(Selected) && !Selected.IsSummary ? Selected : null;
+        UpdateProjectButton();
+        LayoutNodes();
+        Selected = keep;
+        Draw();
+        BuildSide();
+    }
+
+    private void LinkSelected()
+    {
+        if (Selected == null) { Toaster.Show("Select a task first, then pick what it waits for."); return; }
+        TaskActions.Edit(Selected, focusPredecessors: true);
+    }
+
+    private void UnlinkSelected()
+    {
+        if (Selected == null) { Toaster.Show("Select a task first."); return; }
+        TaskActions.Unlink(Selected);
+    }
+
     public void ToggleCritical()
     {
         ShowCritical = !ShowCritical;
@@ -107,8 +132,8 @@ public sealed class NetworkView : UserControl
         dock.Children.Add(_projectButton.Also(b => DockPanel.SetDock(b, Dock.Left)));
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        tools.Children.Add(Ui.SoonButton("Linking tasks", Ic.Link, "Link tasks").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
-        tools.Children.Add(Ui.SoonButton("Unlinking tasks", Ic.Unlink, "Unlink").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(Ui.Btn(Ic.Link, "Link tasks", LinkSelected, tooltip: "Choose what the selected task waits for").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(Ui.Btn(Ic.Unlink, "Unlink", UnlinkSelected, tooltip: "Remove all links to and from the selected task").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
         _criticalButton.Click += (_, _) => ToggleCritical();
         System.Windows.Automation.AutomationProperties.SetName(_criticalButton, "Critical path");
         UpdateCriticalButton();
@@ -155,7 +180,7 @@ public sealed class NetworkView : UserControl
     private void ShowProjectMenu()
     {
         var menu = new ContextMenu { PlacementTarget = _projectButton, Placement = PlacementMode.Bottom };
-        foreach (var p in SampleData.Projects)
+        foreach (var p in ProjectStore.Projects)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal };
             header.Children.Add(Ui.Dot(p.Color, 10).Also(d => d.Margin = new Thickness(0, 0, 10, 0)));
@@ -165,6 +190,9 @@ public sealed class NetworkView : UserControl
             item.Click += (_, _) => ShowProject(target);
             menu.Items.Add(item);
         }
+        menu.Items.Add(new Separator());
+        GanttView.AddMenu(menu, "Project information…", () => TaskActions.EditProject(Project));
+        GanttView.AddMenu(menu, "New project…", () => TaskActions.NewProject());
         menu.IsOpen = true;
     }
 
@@ -208,8 +236,8 @@ public sealed class NetworkView : UserControl
                 row++;
             }
         }
-        _canvas.Width = _nodes.Values.Max(r => r.Right) + Pad;
-        _canvas.Height = _nodes.Values.Max(r => r.Bottom) + Pad;
+        _canvas.Width = _nodes.Count == 0 ? 0 : _nodes.Values.Max(r => r.Right) + Pad;
+        _canvas.Height = _nodes.Count == 0 ? 0 : _nodes.Values.Max(r => r.Bottom) + Pad;
     }
 
     private bool Related(ProjectTask t) => Selected != null && (t == Selected
@@ -320,7 +348,11 @@ public sealed class NetworkView : UserControl
             if (t.Successors.Count == 0) _side.Children.Add(Ui.Text("Nothing waits on this task.", muted: true, size: 12.5));
             foreach (var (s, l) in t.Successors) _side.Children.Add(LinkRow(t, s, l, showFrom: false));
 
-            var open = new Button { Style = Ui.S("GhostButton"), Margin = new Thickness(0, 16, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            var actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+            actions.Children.Add(Ui.Btn(Ic.Link, "Edit links", LinkSelected).Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
+            if (t.Predecessors.Length + t.Successors.Count > 0) actions.Children.Add(Ui.Btn(Ic.Unlink, "Unlink", UnlinkSelected).Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
+            _side.Children.Add(actions);
+            var open = new Button { Style = Ui.S("GhostButton"), Margin = new Thickness(0, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
             open.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Icon(Ic.Gantt, 15).Also(i => i.Margin = new Thickness(0, 0, 7, 0)), new TextBlock { Text = "Show on the Gantt chart", VerticalAlignment = VerticalAlignment.Center } } };
             open.Click += (_, _) => MainWindow.Instance?.OpenTask(t);
             _side.Children.Add(open);

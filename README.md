@@ -4,20 +4,33 @@
 
 A free project planner for Windows from **Bytehawk Studio**, part of the Hawk suite. It does the same job as Microsoft Project: a task list with outline levels, a Gantt chart, dependencies between tasks and a critical path. It uses Bytehawk's Hawkline look (the same left sidebar as Guardrail EHS, WillowWallet and NoteHawk).
 
-> **Preview (0.1.0):** this is the shell. Three sample projects are scheduled from their dependencies, and you can browse them on every screen. Adding and editing tasks, saving, opening `.mpp` files and the rest are marked **coming soon**.
+> **Early preview (0.2.0):** projects are saved, and you can add, edit, indent, link and delete tasks and mark progress. Resources, calendars, opening `.mpp` files and the other pages are still marked **coming soon**.
 
-## What works in the preview
+## What works
 
-- **Gantt chart:** task sheet (ID, indicators, name, duration, start, finish, predecessors) next to the timeline. Summary bars, milestones, progress, resource names, dependency arrows, weekends and a today line. Collapse and expand summary tasks, zoom between days, weeks and months, show the critical path, and select a task to see its schedule, predecessors and successors. Arrow keys move between tasks.
-- **Tasks:** every task from every project with progress and status, filtered by project and status. Click one to open it on the Gantt chart.
-- **Dependencies:** a network diagram of each project. Select a task to highlight what it waits for and what waits on it; the side panel lists every link (finish-to-start, start-to-start and lag).
-- **Home:** project cards with mini Gantt charts, upcoming milestones, work due in the next 7 days, tasks that are behind and a timeline of all projects.
-- Light and dark mode, and the scheduler behind it all: Monday to Friday calendar, finish-to-start and start-to-start links with lag, summary tasks and total slack.
+- **Projects:** saved automatically to `%AppData%\PlanHawk\projects.json` (with a `.bak` of the previous save). Create, edit and delete projects; three example projects are made on first run.
+- **Gantt chart:** task sheet (ID, indicators, name, duration, start, finish, predecessors) next to the timeline, with summary bars, milestones, progress, resource names, dependency arrows, weekends, a today line and the critical path. Zoom days/weeks/months, collapse summaries, arrow keys to move.
+- **Editing:** add tasks, milestones and summary tasks; Task information for name, duration, % complete, predecessors, people and notes; indent/outdent; link to the task above or type predecessors (3, 3SS, 3FS+2d); unlink; 0–100% progress buttons; delete.
+- **Tasks:** every task from every project with progress and status, filtered by project and status.
+- **Dependencies:** a network diagram of each project; select a task to see and edit what it waits for.
+- **Home:** project cards with mini Gantt charts, milestones, work due this week, tasks that are behind and a timeline of all projects.
+- The scheduler: Monday-to-Friday calendar, finish-to-start and start-to-start links with lag, summary tasks and total slack.
+
+### Shortcuts
+
+| Key | Does |
+|---|---|
+| Insert / Ctrl+N | New task below the selected one |
+| Enter or double-click | Task information |
+| Delete | Delete the selected task |
+| Alt+Shift+Right / Left | Indent / outdent |
+| Up / Down | Move between tasks |
+| Left / Right | Collapse / expand a summary task |
 
 ## Planned
 
-- Add, edit, indent and link tasks right in the sheet and on the chart (drag bars to move them)
-- Save and open PlanHawk projects; open and save Microsoft Project files (`.mpp`, `.xml`) and Excel/CSV
+- Edit right in the sheet and drag bars on the chart; undo and redo
+- Open and save Microsoft Project files (`.mpp`, `.xml`) and Excel/CSV
 - Finish-to-finish and start-to-finish links, constraints, deadlines and manual scheduling
 - Resources, assignments, costs, leveling and the Team Planner
 - Working calendars with holidays, baselines and variance
@@ -36,7 +49,9 @@ A free project planner for Windows from **Bytehawk Studio**, part of the Hawk su
 | Path | What |
 |---|---|
 | `src/PlanHawk.Desktop` | WPF (.NET 8) app |
-| `src/PlanHawk.Desktop/Models/ProjectData.cs` | tasks, links, the scheduler (dates, critical path, progress) and the sample projects |
+| `src/PlanHawk.Desktop/Models/ProjectData.cs` | tasks, links, editing, the scheduler (dates, critical path, progress) and the example projects |
+| `src/PlanHawk.Desktop/Services/ProjectStore.cs` | saving and loading projects |
+| `src/PlanHawk.Desktop/Views/TaskActions.cs`, `PlanDialogs.cs` | editing commands and dialogs |
 | `src/PlanHawk.Desktop/Models/ModuleCatalog.cs` | every sidebar section and its planned features |
 | `src/PlanHawk.Desktop/Views/GanttView.cs` | the Gantt chart |
 | `src/PlanHawk.Desktop/Views/NetworkView.cs` | the Dependencies network diagram |

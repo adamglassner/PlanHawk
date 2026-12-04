@@ -3,12 +3,13 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PlanHawk.Models;
+using PlanHawk.Services;
 using PlanHawk.Views;
 
 namespace PlanHawk.Services;
 
 /// <summary>
-/// <c>PlanHawk.exe --screenshots &lt;folder&gt;</c>: captures every page in light and dark mode as PNGs, then exits.
+/// <c>PlanHawk.exe --screenshots &lt;folder&gt;</c>: captures every page and the main dialogs in light and dark mode as PNGs, then exits.
 /// Used by CI to publish screenshots.
 /// </summary>
 public static class Screenshots
@@ -36,13 +37,23 @@ public static class Screenshots
                 window.GoTo(module.Key, force: true);
                 await Capture(window, $"{n++:00}-{module.Key}-{mode.ToLowerInvariant()}");
             }
-            window.OpenProject(SampleData.Projects[1], "gantt");
+            window.OpenProject(ProjectStore.Projects[1], "gantt");
             await Capture(window, $"{n++:00}-gantt-kitchen-{mode.ToLowerInvariant()}");
-            window.OpenTask(SampleData.Projects[0].Find(13), "gantt");
+            window.OpenTask(ProjectStore.Projects[0].Find(13), "gantt");
             if (window.CurrentPage is GanttView g) g.ToggleCritical();
             await Capture(window, $"{n++:00}-gantt-critical-{mode.ToLowerInvariant()}");
-            window.OpenTask(SampleData.Projects[0].Find(13), "dependencies");
+            window.OpenTask(ProjectStore.Projects[0].Find(13), "dependencies");
             await Capture(window, $"{n++:00}-dependencies-selected-{mode.ToLowerInvariant()}");
+            foreach (var (dialog, name) in new (DialogShell, string)[]
+                     {
+                         (new TaskDialog(ProjectStore.Projects[0].Find(13), isNew: false), "task-dialog"),
+                         (new ProjectDialog(ProjectStore.Projects[1]), "project-dialog"),
+                     })
+            {
+                dialog.Show();
+                await Capture(dialog, $"{n++:00}-{name}-{mode.ToLowerInvariant()}");
+                dialog.Close();
+            }
         }
         return _failures;
     }

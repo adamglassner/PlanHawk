@@ -166,4 +166,28 @@ public static class Ui
         System.Windows.Automation.AutomationProperties.SetName(grid, "Search");
         return grid;
     }
+
+    public static Button Btn(string glyph, string label, Action click, string style = "GhostButton", string? tooltip = null)
+    {
+        var b = new Button { Style = S(style), ToolTip = tooltip };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Icon(glyph, 14).Also(i => { if (label.Length > 0) i.Margin = new Thickness(0, 0, 8, 0); }));
+        if (label.Length > 0) row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        b.Content = row;
+        System.Windows.Automation.AutomationProperties.SetName(b, label.Length > 0 ? label : tooltip ?? "");
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    public static Button IconButton(string glyph, string tooltip, Action click, string? brushKey = null)
+    {
+        var b = new Button { Style = S("BaseButton"), Padding = new Thickness(6), MinHeight = 30, MinWidth = 30, ToolTip = tooltip, Content = Icon(glyph, 14, brushKey) };
+        b.SetResourceReference(Control.ForegroundProperty, "Brush.Text");
+        System.Windows.Automation.AutomationProperties.SetName(b, tooltip);
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    /// <summary>"1 task", "3 tasks".</summary>
+    public static string Count(int n, string word) => n == 1 ? $"1 {word}" : $"{n} {word}s";
 }

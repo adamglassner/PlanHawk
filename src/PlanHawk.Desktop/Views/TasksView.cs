@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using PlanHawk.Models;
+using PlanHawk.Services;
 
 namespace PlanHawk.Views;
 
@@ -58,7 +59,7 @@ public sealed class TasksView : UserControl
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         buttons.Children.Add(Ui.SoonButton("Grouping and sorting", Ic.Sort, "Group by").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
         buttons.Children.Add(Ui.SoonButton("Exporting to Excel", Ic.Export, "Export").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
-        buttons.Children.Add(Ui.SoonButton("Adding tasks", Ic.Add, "New task", "PrimaryButton"));
+        buttons.Children.Add(Ui.Btn(Ic.Add, "New task", () => MainWindow.Instance?.NewTask(), "PrimaryButton", "Add a task to the current project"));
         DockPanel.SetDock(buttons, Dock.Right);
         header.Children.Add(buttons);
 
@@ -69,8 +70,7 @@ public sealed class TasksView : UserControl
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
         titleRow.Children.Add(new TextBlock { Text = "Tasks", Style = Ui.S("PageTitle") });
-        titleRow.Children.Add(Ui.Pill("PREVIEW").Also(p => p.Margin = new Thickness(12, 0, 0, 0)));
-        titles.Children.Add(titleRow);
+                titles.Children.Add(titleRow);
         titles.Children.Add(new TextBlock { Text = "Every task in every project. Click one to see it on the Gantt chart.", Style = Ui.S("Muted"), FontSize = 14, Margin = new Thickness(0, 4, 0, 0) });
         header.Children.Add(titles);
         return header;
@@ -81,7 +81,7 @@ public sealed class TasksView : UserControl
         var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         var projects = new WrapPanel();
         projects.Children.Add(Chip("all-projects", "All projects", null, "TasksProject", true, () => SetProjectFilter(null)));
-        foreach (var p in SampleData.Projects)
+        foreach (var p in ProjectStore.Projects)
             projects.Children.Add(Chip(p, p.Name, p.Color, "TasksProject", false, () => SetProjectFilter(p)));
         sp.Children.Add(projects);
 
@@ -115,7 +115,7 @@ public sealed class TasksView : UserControl
         _refreshing = true;
         try
         {
-            Project[] projects = ProjectFilter == null ? SampleData.Projects : new[] { ProjectFilter };
+            List<Project> projects = ProjectFilter == null ? ProjectStore.Projects : [ProjectFilter];
             var all = projects.SelectMany(p => p.Leaves).ToList();
             BuildKpis(all);
 

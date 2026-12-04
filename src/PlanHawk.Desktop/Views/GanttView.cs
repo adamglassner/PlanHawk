@@ -72,7 +72,8 @@ public sealed class GanttView : UserControl
         };
         _sheetScroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) _chartScroll.ScrollToVerticalOffset(_sheetScroll.VerticalOffset); };
         App.ThemeChanged += OnThemeChanged;
-        Unloaded += (_, _) => App.ThemeChanged -= OnThemeChanged;
+        ProjectStore.Changed += OnProjectsChanged;
+        Unloaded += (_, _) => { App.ThemeChanged -= OnThemeChanged; ProjectStore.Changed -= OnProjectsChanged; };
         Loaded += (_, _) =>
         {
             if (Selected != null) BringIntoView(Selected); else ScrollToToday();
@@ -84,6 +85,66 @@ public sealed class GanttView : UserControl
     }
 
     private void OnThemeChanged(object? sender, EventArgs e) => DrawChart();
+
+    private void OnProjectsChanged(object? sender, EventArgs e) => Refresh();
+
+    /// <summary>Redraws after the project changed (keeps the selection, scroll position and collapsed summaries).</summary>
+    public void Refresh()
+    {
+        if (!ProjectStore.Projects.Contains(Project)) return; // deleted: the main window moves on
+        _collapsed.RemoveWhere(t => !Project.Tasks.Contains(t) || !t.IsSummary);
+        var keep = Selected != null && Project.Tasks.Contains(Selected) ? Selected : null;
+        Rebuild();
+        UpdateProjectButton();
+        UpdateStatus();
+        Selected = null;
+        Select(keep);
+    }
+
+    // ===== Editing =====
+
+    private ProjectTask? RequireSelection()
+    {
+        if (Selected == null) Toaster.Show("Select a task first.");
+        return Selected;
+    }
+
+    public ProjectTask? AddTask(bool milestone = false)
+    {
+        if (Selected != null && _collapsed.Contains(Selected)) ToggleCollapse(Selected);
+        var t = TaskActions.Add(Project, Selected, milestone);
+        if (t != null) Select(t);
+        Focus();
+        return t;
+    }
+
+    public ProjectTask? AddSummary()
+    {
+        var t = TaskActions.AddSummary(Project, Selected);
+        if (t != null) Select(t);
+        Focus();
+        return t;
+    }
+
+    public void EditSelected(bool focusPredecessors = false)
+    {
+        if (RequireSelection() is { } t) TaskActions.Edit(t, focusPredecessors: focusPredecessors);
+        Focus();
+    }
+
+    public void DeleteSelected()
+    {
+        if (RequireSelection() is not { } t) return;
+        int i = _visible.IndexOf(t);
+        if (TaskActions.Delete(t)) Select(_visible.Count == 0 ? null : _visible[Math.Clamp(i, 0, _visible.Count - 1)]);
+        Focus();
+    }
+
+    public void IndentSelected() { if (RequireSelection() is { } t) TaskActions.Indent(t); }
+    public void OutdentSelected() { if (RequireSelection() is { } t) TaskActions.Outdent(t); }
+    public void LinkSelected() { if (RequireSelection() is { } t) TaskActions.LinkToAbove(t); }
+    public void UnlinkSelected() { if (RequireSelection() is { } t) TaskActions.Unlink(t); }
+    public void SetSelectedProgress(double percent) { if (RequireSelection() is { } t) TaskActions.SetProgress(t, percent); }
 
     // ===== Public actions (also used by the self-test) =====
 
@@ -170,19 +231,40 @@ public sealed class GanttView : UserControl
         var groups = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
         var task = new StackPanel { Orientation = Orientation.Horizontal };
-        task.Children.Add(Ui.SoonButton("Adding tasks", Ic.Add, "Task", "PrimaryButton").Also(b => b.Margin = new Thickness(0, 0, 6, 0)));
-        task.Children.Add(Ui.ToolButton("Adding milestones", Ic.Milestone, "Insert milestone"));
-        task.Children.Add(Ui.ToolButton("Summary tasks", Ic.Tree, "Insert summary task"));
-        task.Children.Add(Ui.ToolButton("Outdenting tasks", Ic.Outdent, "Outdent"));
-        task.Children.Add(Ui.ToolButton("Indenting tasks", Ic.Indent, "Indent"));
+        task.Children.Add(Ui.Btn(Ic.Add, "Task", () => AddTask(), "PrimaryButton", "Insert a task below the selected one (Insert)").Also(b => b.Margin = new Thickness(0, 0, 6, 0)));
+        task.Children.Add(Ui.IconButton(Ic.Milestone, "Insert milestone", () => AddTask(milestone: true)));
+        task.Children.Add(Ui.IconButton(Ic.Tree, "Insert summary task (puts the selected task under it)", () => AddSummary()));
+        task.Children.Add(Ui.IconButton(Ic.Outdent, "Outdent (Alt+Shift+Left)", OutdentSelected));
+        task.Children.Add(Ui.IconButton(Ic.Indent, "Indent under the task above (Alt+Shift+Right)", IndentSelected));
+        task.Children.Add(Ui.IconButton(Ic.Wrench, "Task information (Enter or double-click)", () => EditSelected()));
+        task.Children.Add(Ui.IconButton(Ic.Delete, "Delete task (Delete)", DeleteSelected));
         groups.Children.Add(Group(task));
 
         var links = new StackPanel { Orientation = Orientation.Horizontal };
-        links.Children.Add(Ui.ToolButton("Linking tasks", Ic.Link, "Link the selected tasks"));
-        links.Children.Add(Ui.ToolButton("Unlinking tasks", Ic.Unlink, "Unlink the selected tasks"));
-        links.Children.Add(Ui.ToolButton("Marking progress", Ic.CheckCircle, "Mark on track"));
-        links.Children.Add(Ui.ToolButton("Baselines", Ic.Target, "Set baseline"));
+        links.Children.Add(Ui.IconButton(Ic.Link, "Link to the task above (finish-to-start)", LinkSelected));
+        links.Children.Add(Ui.IconButton(Ic.Unlink, "Remove all links to and from the selected task", UnlinkSelected));
         groups.Children.Add(Group(links));
+
+        var progress = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (int pct in new[] { 0, 25, 50, 75, 100 })
+        {
+            var b = new Button { Style = Ui.S("BaseButton"), Padding = new Thickness(5, 6, 5, 6), MinWidth = 34, MinHeight = 32, ToolTip = $"Mark the selected task {pct}% complete", FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            b.Content = new Grid
+            {
+                Width = 24, Height = 18,
+                Children =
+                {
+                    new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1.2) }.Also(x => x.SetResourceReference(Border.BorderBrushProperty, "Brush.Accent")),
+                    new Border { CornerRadius = new CornerRadius(pct == 100 ? 4 : 0), HorizontalAlignment = HorizontalAlignment.Left, Width = 24 * pct / 100.0, Opacity = 0.85 }.Also(x => x.SetResourceReference(Border.BackgroundProperty, "Brush.Accent")),
+                    new TextBlock { Text = pct.ToString(), FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Also(x => x.SetResourceReference(TextBlock.ForegroundProperty, pct >= 75 ? "Brush.AccentText" : "Brush.Text")),
+                },
+            };
+            System.Windows.Automation.AutomationProperties.SetName(b, $"{pct}% complete");
+            b.Click += (_, _) => SetSelectedProgress(pct);
+            progress.Children.Add(b);
+        }
+        progress.Children.Add(Ui.ToolButton("Baselines", Ic.Target, "Set baseline"));
+        groups.Children.Add(Group(progress));
 
         var view = new StackPanel { Orientation = Orientation.Horizontal };
         _criticalButton.Click += (_, _) => ToggleCritical();
@@ -237,7 +319,7 @@ public sealed class GanttView : UserControl
     private void ShowProjectMenu()
     {
         var menu = new ContextMenu { PlacementTarget = _projectButton, Placement = PlacementMode.Bottom };
-        foreach (var p in SampleData.Projects)
+        foreach (var p in ProjectStore.Projects)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal };
             header.Children.Add(Ui.Dot(p.Color, 10).Also(d => d.Margin = new Thickness(0, 0, 10, 0)));
@@ -248,10 +330,19 @@ public sealed class GanttView : UserControl
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
-        var open = new MenuItem { Header = "Open a Microsoft Project file…" };
-        open.Click += (_, _) => Toaster.Soon("Opening .mpp and .xml files");
-        menu.Items.Add(open);
+        AddMenu(menu, "Project information…", () => TaskActions.EditProject(Project));
+        AddMenu(menu, "New project…", () => TaskActions.NewProject());
+        AddMenu(menu, "Open a Microsoft Project file…", () => Toaster.Soon("Opening .mpp and .xml files"));
+        menu.Items.Add(new Separator());
+        AddMenu(menu, "Delete project…", () => TaskActions.DeleteProject(Project));
         menu.IsOpen = true;
+    }
+
+    internal static void AddMenu(ContextMenu menu, string text, Action click)
+    {
+        var item = new MenuItem { Header = text };
+        item.Click += (_, _) => click();
+        menu.Items.Add(item);
     }
 
     private void UpdateCriticalButton()
@@ -394,8 +485,8 @@ public sealed class GanttView : UserControl
             row.MouseLeave += (_, _) => { if (t != Selected) row.SetResourceReference(Border.BackgroundProperty, "Brush.Surface"); };
             row.MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ClickCount == 2) Toaster.Soon("Editing tasks");
-                else Select(t);
+                Select(t);
+                if (e.ClickCount == 2) EditSelected();
                 Focus();
             };
             System.Windows.Automation.AutomationProperties.SetName(row, t.Name);
@@ -502,8 +593,8 @@ public sealed class GanttView : UserControl
         int row = (int)(e.GetPosition(_chart).Y / RowH);
         if (row >= 0 && row < _visible.Count)
         {
-            if (e.ClickCount == 2) Toaster.Soon("Editing tasks");
-            else Select(_visible[row]);
+            Select(_visible[row]);
+            if (e.ClickCount == 2) EditSelected();
         }
         Focus();
     }
@@ -729,15 +820,22 @@ public sealed class GanttView : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         int i = Selected == null ? -1 : _visible.IndexOf(Selected);
+        if (_visible.Count == 0) { base.OnKeyDown(e); return; }
+        if (e.Key == Key.System && Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Shift))
+        {
+            if (e.SystemKey == Key.Right) { IndentSelected(); e.Handled = true; }
+            if (e.SystemKey == Key.Left) { OutdentSelected(); e.Handled = true; }
+            if (e.Handled) return;
+        }
         switch (e.Key)
         {
             case Key.Down: Select(_visible[Math.Min(_visible.Count - 1, i + 1)]); e.Handled = true; break;
             case Key.Up: Select(_visible[Math.Max(0, i <= 0 ? 0 : i - 1)]); e.Handled = true; break;
             case Key.Left when Selected is { IsSummary: true } && !_collapsed.Contains(Selected): ToggleCollapse(Selected); e.Handled = true; break;
             case Key.Right when Selected is { IsSummary: true } && _collapsed.Contains(Selected): ToggleCollapse(Selected); e.Handled = true; break;
-            case Key.Enter: Toaster.Soon("Editing tasks"); e.Handled = true; break;
-            case Key.Insert: Toaster.Soon("Adding tasks"); e.Handled = true; break;
-            case Key.Delete: Toaster.Soon("Deleting tasks"); e.Handled = true; break;
+            case Key.Enter: EditSelected(); e.Handled = true; break;
+            case Key.Insert: AddTask(); e.Handled = true; break;
+            case Key.Delete: DeleteSelected(); e.Handled = true; break;
         }
         base.OnKeyDown(e);
     }
@@ -761,7 +859,7 @@ public sealed class GanttView : UserControl
             hint.Children.Add(Ui.Icon(Ic.Info, 18, "Brush.Accent").Also(i => { i.Margin = new Thickness(0, 2, 12, 0); i.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(i, Dock.Left); }));
             var lines = new StackPanel();
             lines.Children.Add(Ui.Wrap(Project.Description, size: 13.5));
-            lines.Children.Add(Ui.Wrap("Select a task to see its dates, progress, predecessors and successors. Use the arrow keys to move between tasks.", muted: true, size: 12.5).Also(w => w.Margin = new Thickness(0, 4, 0, 0)));
+            lines.Children.Add(Ui.Wrap("Select a task to see its details. Double-click or press Enter to edit it, Insert adds a task below, Alt+Shift+Right/Left indents and outdents.", muted: true, size: 12.5).Also(w => w.Margin = new Thickness(0, 4, 0, 0)));
             hint.Children.Add(lines);
             _details.Content = hint;
             return;
@@ -776,7 +874,10 @@ public sealed class GanttView : UserControl
         // Name, state, notes
         var about = new StackPanel { Margin = new Thickness(0, 0, 24, 0) };
         var titleRow = new DockPanel();
-        var edit = Ui.ToolButton("Editing tasks", Ic.Wrench, "Task information (double-click a task)");
+        var del = Ui.IconButton(Ic.Delete, "Delete task", DeleteSelected, "Brush.Danger");
+        DockPanel.SetDock(del, Dock.Right);
+        titleRow.Children.Add(del);
+        var edit = Ui.IconButton(Ic.Wrench, "Task information (Enter or double-click)", () => EditSelected());
         edit.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(edit, Dock.Right);
         titleRow.Children.Add(edit);
@@ -882,8 +983,8 @@ public sealed class GanttView : UserControl
         border.SetResourceReference(Border.BorderBrushProperty, "Brush.Border");
         var dock = new DockPanel();
         var right = new StackPanel { Orientation = Orientation.Horizontal };
-        right.Children.Add(Ui.Icon(Ic.Lock, 12, "Brush.TextMuted").Also(i => i.Margin = new Thickness(0, 0, 6, 0)));
-        right.Children.Add(Ui.Text("Preview: sample project, changes aren't saved", muted: true, size: 12));
+        right.Children.Add(Ui.Icon(Ic.CheckCircle, 12, "Brush.Positive").Also(i => i.Margin = new Thickness(0, 0, 6, 0)));
+        right.Children.Add(Ui.Text("Saved automatically", muted: true, size: 12));
         DockPanel.SetDock(right, Dock.Right);
         dock.Children.Add(right);
         dock.Children.Add(_status);

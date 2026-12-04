@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 (2026-12-03)
+
+The first real features: projects are saved and tasks can be edited.
+
+- **Projects are saved.** Everything saves automatically to `%AppData%\PlanHawk\projects.json` (the previous version is kept as `projects.json.bak`). The three example projects are created the first time PlanHawk runs. New project, Project information (name, color, start date, category, manager, description) and Delete project are in the project menu on the Gantt chart, on Home and in the sidebar.
+- **Add and edit tasks.** The Task button (or Insert, Ctrl+N or New task) adds a task below the selected one; the milestone and summary buttons insert those. Double-click a task, press Enter or use Task information to change its name, duration, % complete, predecessors, assigned people and notes. Delete removes a task (a summary takes its subtasks with it, after asking).
+- **Indent and outdent.** Build summary tasks by indenting tasks under the one above (Alt+Shift+Right) and bring them back out (Alt+Shift+Left), just like in Microsoft Project.
+- **Link and unlink tasks.** Link the selected task to the one above it, type predecessors the way Project does (3, 3SS, 3FS+2d), or use Link tasks on the Dependencies page. Unlink removes a task's links. PlanHawk refuses links that would make a loop or tie a task to its own summary task. IDs renumber as rows are added and removed, and links follow.
+- **Mark progress.** 0%, 25%, 50%, 75% and 100% buttons on the Gantt chart toolbar, or type any % in Task information. Setting a summary task sets every task under it. "Behind" now compares your progress with the task's dates.
+- Dialogs in the Hawkline style (the same as NoteHawk's).
+
 ## 0.1.1 (2026-11-25)
 
 Polish for smaller screens.
