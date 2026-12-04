@@ -251,12 +251,12 @@ public sealed class GanttView : UserControl
             var b = new Button { Style = Ui.S("BaseButton"), Padding = new Thickness(5, 6, 5, 6), MinWidth = 34, MinHeight = 32, ToolTip = $"Mark the selected task {pct}% complete", FontSize = 11.5, FontWeight = FontWeights.SemiBold };
             b.Content = new Grid
             {
-                Width = 24, Height = 18,
+                Width = 30, Height = 18,
                 Children =
                 {
                     new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1.2) }.Also(x => x.SetResourceReference(Border.BorderBrushProperty, "Brush.Accent")),
-                    new Border { CornerRadius = new CornerRadius(pct == 100 ? 4 : 0), HorizontalAlignment = HorizontalAlignment.Left, Width = 24 * pct / 100.0, Opacity = 0.85 }.Also(x => x.SetResourceReference(Border.BackgroundProperty, "Brush.Accent")),
-                    new TextBlock { Text = pct.ToString(), FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Also(x => x.SetResourceReference(TextBlock.ForegroundProperty, pct >= 75 ? "Brush.AccentText" : "Brush.Text")),
+                    new Border { CornerRadius = new CornerRadius(pct == 100 ? 4 : 0), HorizontalAlignment = HorizontalAlignment.Left, Width = 30 * pct / 100.0, Opacity = 0.85 }.Also(x => x.SetResourceReference(Border.BackgroundProperty, "Brush.Accent")),
+                    new TextBlock { Text = pct + "%", FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Also(x => x.SetResourceReference(TextBlock.ForegroundProperty, pct >= 75 ? "Brush.AccentText" : "Brush.Text")),
                 },
             };
             System.Windows.Automation.AutomationProperties.SetName(b, $"{pct}% complete");
