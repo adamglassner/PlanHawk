@@ -38,7 +38,7 @@ public static class ModuleCatalog
         Dependencies,
         new()
         {
-            Key = "timeline", Title = "Timeline", Glyph = Ic.Timeline,
+            Key = "timeline", Title = "Timeline", Glyph = Ic.Timeline, IsComingSoon = false,
             Tagline = "A one-line summary of the project to share with others.",
             Description = "Pick the tasks and milestones that matter and PlanHawk draws them on a clean timeline above the Gantt chart. Copy it into an email, a WriteHawk document or a SlideHawk presentation.",
             PrimaryAction = "Add to timeline",
@@ -56,7 +56,7 @@ public static class ModuleCatalog
         },
         new()
         {
-            Key = "board", Title = "Board", Glyph = Ic.Board,
+            Key = "board", Title = "Board", Glyph = Ic.Board, IsComingSoon = false,
             Tagline = "Move tasks across columns like a kanban board.",
             Description = "See the project's tasks as cards in columns such as Not started, In progress and Done, and drag them along as work moves. The same tasks as the Gantt chart, just another view.",
             PrimaryAction = "New card",
@@ -74,7 +74,7 @@ public static class ModuleCatalog
         },
         new()
         {
-            Key = "calendar", Title = "Calendar", Glyph = Ic.Calendar,
+            Key = "calendar", Title = "Calendar", Glyph = Ic.Calendar, IsComingSoon = false,
             Tagline = "Tasks on a month, week or day calendar.",
             Description = "Lay the schedule over a calendar to see what happens when. Set working days, hours and holidays for the project and for each person.",
             PrimaryAction = "Change working time",
@@ -92,7 +92,7 @@ public static class ModuleCatalog
         },
         new()
         {
-            Key = "resources", Title = "Resources", Glyph = Ic.Resources,
+            Key = "resources", Title = "Resources", Glyph = Ic.Resources, IsComingSoon = false,
             Tagline = "People, equipment and materials, and how busy they are.",
             Description = "List the people and things a project needs, assign them to tasks and see who is overbooked. Level the schedule automatically so nobody has two jobs on the same day.",
             PrimaryAction = "Add resource",
@@ -112,7 +112,7 @@ public static class ModuleCatalog
         },
         new()
         {
-            Key = "reports", Title = "Reports", Glyph = Ic.Report,
+            Key = "reports", Title = "Reports", Glyph = Ic.Report, IsComingSoon = false,
             Tagline = "Progress, costs, burndown and baselines at a glance.",
             Description = "Ready-made dashboards for project overview, critical tasks, late tasks, costs and burndown. Save a baseline and compare the plan with what really happened.",
             PrimaryAction = "New report",
@@ -131,7 +131,7 @@ public static class ModuleCatalog
         },
         new()
         {
-            Key = "templates", Title = "Templates", Glyph = Ic.Template,
+            Key = "templates", Title = "Templates", Glyph = Ic.Template, IsComingSoon = false,
             Tagline = "Start new projects from ready-made plans.",
             Description = "Templates for software releases, home renovations, events, moves and more, or save any project as your own template with its tasks, links and resources.",
             PrimaryAction = "New template",
@@ -149,7 +149,7 @@ public static class ModuleCatalog
 
     public static readonly ModuleInfo Settings = new()
     {
-        Key = "settings", Title = "Settings", Glyph = Ic.Settings,
+        Key = "settings", Title = "Settings", Glyph = Ic.Settings, IsComingSoon = false,
         Tagline = "Appearance, calendars, scheduling options and import.",
         Description = "Choose light or dark mode, set your default working days and hours, decide how new tasks are scheduled, and open files from Microsoft Project, Excel and other planning tools.",
         PrimaryAction = "Save",

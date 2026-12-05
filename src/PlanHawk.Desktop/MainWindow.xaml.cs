@@ -88,6 +88,13 @@ public partial class MainWindow : Window
             "gantt" => new GanttView(CurrentProject, task),
             "tasks" => new TasksView(),
             "dependencies" => new NetworkView(CurrentProject, task),
+            "board" => new BoardView(),
+            "timeline" => new TimelineView(),
+            "calendar" => new CalendarView(),
+            "resources" => new ResourcesView(),
+            "reports" => new ReportsView(),
+            "templates" => new TemplatesView(),
+            "settings" => new SettingsView(),
             _ => new ComingSoonView(module),
         };
         SetPage(page);

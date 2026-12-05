@@ -9,7 +9,7 @@
 
 #define MyAppName "PlanHawk"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.0"
+  #define MyAppVersion "0.4.0"
 #endif
 #define MyAppPublisher "Bytehawk Studio"
 #define MyAppExeName "PlanHawk.exe"

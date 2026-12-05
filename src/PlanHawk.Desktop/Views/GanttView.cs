@@ -49,6 +49,8 @@ public sealed class GanttView : UserControl
     public GanttView(Project project, ProjectTask? select = null)
     {
         Project = project;
+        Scale = Enum.TryParse<TimeScale>(App.Settings.DefaultScale, out var scale) ? scale : TimeScale.Weeks;
+        ShowCritical = App.Settings.ShowCriticalPath;
         Focusable = true;
         FocusVisualStyle = null;
 
@@ -276,7 +278,15 @@ public sealed class GanttView : UserControl
             b.Click += (_, _) => SetSelectedProgress(pct);
             progress.Children.Add(b);
         }
-        progress.Children.Add(Ui.ToolButton("Baselines", Ic.Target, "Set baseline"));
+        var baseline = Ui.IconButton(Ic.Target, "Baseline: save today's plan to compare against later", () => { });
+        baseline.Click += (_, _) =>
+        {
+            var menu = new ContextMenu { PlacementTarget = baseline, Placement = PlacementMode.Bottom };
+            AddMenu(menu, Project.HasBaseline ? "Replace the baseline with today's plan" : "Set baseline", () => TaskActions.SetBaseline(Project));
+            if (Project.HasBaseline) AddMenu(menu, "Clear baseline", () => TaskActions.ClearBaseline(Project));
+            menu.IsOpen = true;
+        };
+        progress.Children.Add(baseline);
         groups.Children.Add(Group(progress));
 
         var view = new StackPanel { Orientation = Orientation.Horizontal };
@@ -420,8 +430,10 @@ public sealed class GanttView : UserControl
         menu.Items.Add(new Separator());
         AddMenu(menu, "Project information…", () => TaskActions.EditProject(Project));
         AddMenu(menu, "New project…", () => TaskActions.NewProject());
+        AddMenu(menu, "Save as template…", () => TaskActions.SaveAsTemplate(Project));
         AddMenu(menu, "Export to Excel (CSV)…", () => TaskActions.ExportCsv(Project.Tasks, Project.Name));
-        AddMenu(menu, "Open a Microsoft Project file…", () => Toaster.Soon("Opening .mpp and .xml files"));
+        AddMenu(menu, "Save for Microsoft Project (XML)…", () => TaskActions.ExportProjectXml(Project));
+        AddMenu(menu, "Open a Microsoft Project file…", () => TaskActions.OpenProjectFile());
         menu.Items.Add(new Separator());
         AddMenu(menu, "Delete project…", () => TaskActions.DeleteProject(Project));
         menu.IsOpen = true;
@@ -670,7 +682,7 @@ public sealed class GanttView : UserControl
         // Weekends and grid lines
         for (var d = _rangeStart; d < rangeEnd; d = d.AddDays(1))
         {
-            if (!WorkCalendar.IsWorkday(d) && _dayW >= 10)
+            if (!Project.Calendar.IsWorkday(d) && _dayW >= 10)
                 _chart.Children.Add(Box(X(d), 0, _dayW, height, "Brush.Weekend"));
             bool line = Scale switch
             {
@@ -698,6 +710,24 @@ public sealed class GanttView : UserControl
             int a = _visible.IndexOf(from), b = _visible.IndexOf(to);
             if (a < 0 || b < 0) continue;
             DrawLink(from, a, to, b, link);
+        }
+
+        // Baseline (the saved plan) as thin gray bars under the real ones
+        for (int i = 0; i < _visible.Count; i++)
+        {
+            var t = _visible[i];
+            if (t.BaselineStart is not { } bs || t.BaselineFinish is not { } bf || t.IsSummary) continue;
+            double y = RowMid(i) + BarH / 2 + 2;
+            if (t.IsMilestone)
+            {
+                var ghost = new Rectangle { Width = 9, Height = 9, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform(45), StrokeThickness = 1.5, IsHitTestVisible = false };
+                ghost.SetResourceReference(Shape.StrokeProperty, "Brush.TextMuted");
+                Place(ghost, X(bf) + _dayW - 4.5, RowMid(i) - 4.5);
+                continue;
+            }
+            var b = Box(X(bs), y, Math.Max(3, X(bf) + _dayW - X(bs)), 4, "Brush.BarMuted");
+            b.ToolTip = $"Baseline: {WorkCalendar.Short(bs)} to {WorkCalendar.Short(bf)}";
+            _chart.Children.Add(b);
         }
 
         // Bars
@@ -898,7 +928,7 @@ public sealed class GanttView : UserControl
                     break;
             }
             _timescale.Children.Add(Box(X(d), HeaderH / 2, 1, HeaderH / 2, "Brush.Border"));
-            var label = Ui.Text(text, muted: !WorkCalendar.IsWorkday(d) && Scale == TimeScale.Days, size: 11.5);
+            var label = Ui.Text(text, muted: !Project.Calendar.IsWorkday(d) && Scale == TimeScale.Days, size: 11.5);
             Place(label, X(d) + (Scale == TimeScale.Days ? 4 : 6), HeaderH / 2 + 6, _timescale);
             d = next;
         }
@@ -1034,6 +1064,9 @@ public sealed class GanttView : UserControl
         dates.Children.Add(Pair("Start", WorkCalendar.Medium(t.Start)));
         dates.Children.Add(Pair("Finish", WorkCalendar.Medium(t.Finish)));
         dates.Children.Add(Pair("Duration", t.DurationText));
+        if (t.FinishVariance is { } variance)
+            dates.Children.Add(Pair("Baseline", $"{WorkCalendar.Short(t.BaselineFinish!.Value)} ({(variance == 0 ? "on plan" : variance > 0 ? $"{variance}d late" : $"{-variance}d early")})"));
+        if (t.LevelingDelay > 0) dates.Children.Add(Pair("Leveled", $"waits {Ui.Count(t.LevelingDelay, "day")} so people aren't overbooked"));
         if (!t.IsMilestone)
         {
             var progress = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };

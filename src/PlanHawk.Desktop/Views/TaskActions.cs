@@ -175,12 +175,12 @@ public static class TaskActions
 
     // ===== Projects =====
 
-    public static Project? NewProject()
+    public static Project? NewProject(Template? template = null)
     {
-        var d = new ProjectDialog(null);
+        var d = new ProjectDialog(null, template);
         if (d.ShowDialog() != true) return null;
         ProjectStore.Checkpoint("New project");
-        var p = ProjectStore.AddProject(d.NameText, d.ColorHex, d.StartDate, d.Category, d.Manager, d.Description);
+        var p = ProjectStore.AddProject(d.NameText, d.ColorHex, d.StartDate, d.Category, d.Manager, d.Description, template);
         MainWindow.Instance?.OpenProject(p, "gantt");
         Toaster.Show($"Created \"{p.Name}\". Add tasks with the Task button or the Insert key.");
         return p;
@@ -216,5 +216,207 @@ public static class TaskActions
         ProjectStore.DeleteProject(p);
         Toaster.Show($"Deleted \"{p.Name}\".");
         return true;
+    }
+
+    // ===== Templates =====
+
+    public static Template? SaveAsTemplate(Project p)
+    {
+        var d = new TextPromptDialog("Save as template", $"Keeps {p.Name}'s tasks, links, durations, people and calendar (not progress).",
+            "Template name", p.Name, "Save template", secondLabel: "Description", secondValue: p.Description);
+        if (d.ShowDialog() != true) return null;
+        var t = ProjectStore.SaveAsTemplate(p, d.Value, d.SecondValue);
+        Toaster.Show($"Saved \"{t.Name}\" to Templates.");
+        return t;
+    }
+
+    public static void DeleteTemplate(Template t)
+    {
+        if (new ConfirmDialog("Delete template?", $"\"{t.Name}\" will be removed from your templates. Projects made from it stay as they are.", "Delete").ShowDialog() != true) return;
+        ProjectStore.DeleteTemplate(t);
+        Toaster.Show($"Deleted the \"{t.Name}\" template.");
+    }
+
+    // ===== Microsoft Project files =====
+
+    /// <summary>Opens a Microsoft Project XML file as a new project.</summary>
+    public static Project? OpenProjectFile()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Open a Microsoft Project file",
+            Filter = "Microsoft Project XML (*.xml)|*.xml|Microsoft Project (*.mpp)|*.mpp|All files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog(MainWindow.Instance) != true) return null;
+        return ImportFile(dialog.FileName);
+    }
+
+    public static Project? ImportFile(string path)
+    {
+        if (path.EndsWith(".mpp", StringComparison.OrdinalIgnoreCase))
+        {
+            new ConfirmDialog("Save it as XML first", "PlanHawk can't read .mpp files directly: it's Microsoft's own closed format. In Microsoft Project, choose File > Save As and pick \"XML Format (*.xml)\", then open that file here.", "OK").ShowDialog();
+            return null;
+        }
+        try
+        {
+            var result = MsProjectXml.Import(path);
+            ProjectStore.Checkpoint("Open project file");
+            ProjectStore.Projects.Add(result.Project);
+            ProjectStore.Commit();
+            MainWindow.Instance?.OpenProject(result.Project, "gantt");
+            string note = result.ConvertedLinks > 0 ? $" {Ui.Count(result.ConvertedLinks, "finish-to-finish or start-to-finish link")} became finish-to-start." : "";
+            Toaster.Show($"Opened \"{result.Project.Name}\" ({Ui.Count(result.Project.Tasks.Count, "task")}).{note}");
+            return result.Project;
+        }
+        catch (Exception ex)
+        {
+            Toaster.Show("Couldn't open that file: " + ex.Message);
+            return null;
+        }
+    }
+
+    public static void ExportProjectXml(Project p)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Save for Microsoft Project", FileName = string.Concat(p.Name.Split(System.IO.Path.GetInvalidFileNameChars())) + ".xml",
+            Filter = "Microsoft Project XML (*.xml)|*.xml", DefaultExt = ".xml", AddExtension = true,
+        };
+        if (dialog.ShowDialog(MainWindow.Instance) != true) return;
+        try
+        {
+            MsProjectXml.Export(p, dialog.FileName);
+            Toaster.Show($"Saved {System.IO.Path.GetFileName(dialog.FileName)}. Open it in Microsoft Project with File > Open.");
+        }
+        catch (Exception ex) { Toaster.Show("Couldn't save: " + ex.Message); }
+    }
+
+    // ===== Baselines, leveling =====
+
+    public static void SetBaseline(Project p)
+    {
+        if (p.HasBaseline && !Automated &&
+            new ConfirmDialog("Replace the baseline?", $"{p.Name} already has a baseline. Saving a new one replaces it with today's plan.", "Replace").ShowDialog() != true)
+            return;
+        ProjectStore.Checkpoint("Set baseline");
+        p.SetBaseline();
+        ProjectStore.Commit(p);
+        Toaster.Show("Baseline saved. The Gantt chart now shows the plan as thin gray bars, and Reports shows the variance.");
+    }
+
+    public static void ClearBaseline(Project p)
+    {
+        if (!p.HasBaseline) { Toaster.Show("This project has no baseline."); return; }
+        ProjectStore.Checkpoint("Clear baseline");
+        p.ClearBaseline();
+        ProjectStore.Commit(p);
+        Toaster.Show("Baseline cleared.");
+    }
+
+    public static void LevelResources(Project p)
+    {
+        ProjectStore.Checkpoint("Level resources");
+        int moved = p.LevelResources();
+        ProjectStore.Commit(p);
+        Toaster.Show(moved == 0 ? "Nobody is overbooked, so nothing moved." : $"Leveled: {Ui.Count(moved, "task")} moved later so nobody has two at once. Undo with Ctrl+Z.");
+    }
+
+    public static void ClearLeveling(Project p)
+    {
+        ProjectStore.Checkpoint("Clear leveling");
+        int n = p.ClearLeveling();
+        ProjectStore.Commit(p);
+        Toaster.Show(n == 0 ? "Nothing was leveled." : $"{Ui.Count(n, "task")} moved back to their earliest dates.");
+    }
+
+    // ===== Calendar =====
+
+    public static void SetWorkingDays(Project p, bool[] days)
+    {
+        if (!days.Any(d => d)) { Toaster.Show("At least one day has to be a working day."); return; }
+        ProjectStore.Checkpoint("Change working days");
+        p.Calendar.SetWorkingDays(days);
+        ProjectStore.Commit(p);
+    }
+
+    public static void AddHoliday(Project p, Holiday h)
+    {
+        ProjectStore.Checkpoint("Add day off");
+        p.Calendar.Holidays.Add(h);
+        p.Calendar.Holidays.Sort((a, b) => a.Start.CompareTo(b.Start));
+        ProjectStore.Commit(p);
+    }
+
+    public static void RemoveHoliday(Project p, Holiday h)
+    {
+        ProjectStore.Checkpoint("Remove day off");
+        p.Calendar.Holidays.Remove(h);
+        ProjectStore.Commit(p);
+    }
+
+    /// <summary>Click a day on the Calendar page: working day ↔ day off.</summary>
+    public static void ToggleDayOff(Project p, DateTime day)
+    {
+        if (p.Calendar.HolidayOn(day) is { } h)
+        {
+            ProjectStore.Checkpoint("Make it a working day");
+            p.Calendar.Holidays.Remove(h);
+            // A range keeps its other days.
+            if (h.Start.Date < day.Date) p.Calendar.Holidays.Add(h with { End = day.Date.AddDays(-1) });
+            if (h.End.Date > day.Date) p.Calendar.Holidays.Add(h with { Start = day.Date.AddDays(1) });
+        }
+        else if (p.Calendar.IsWorkingWeekday(day))
+        {
+            ProjectStore.Checkpoint("Day off");
+            p.Calendar.Holidays.Add(new Holiday(day.Date, day.Date, "Day off"));
+        }
+        else
+        {
+            Toaster.Show($"{day:dddd}s aren't working days in this project. Change that under Working days.");
+            return;
+        }
+        p.Calendar.Holidays.Sort((a, b) => a.Start.CompareTo(b.Start));
+        ProjectStore.Commit(p);
+    }
+
+    // ===== Resources =====
+
+    public static void AddResource(Project p)
+    {
+        var d = new TextPromptDialog("Add person", $"Add someone (or something, like equipment) to {p.Name}.", "Name", "", "Add",
+            v => p.ResourceNames.Contains(v, StringComparer.CurrentCultureIgnoreCase) ? $"{v} is already in this project." : v.Contains(',') ? "Names can't contain commas." : null);
+        if (d.ShowDialog() != true) return;
+        ProjectStore.Checkpoint("Add person");
+        p.ResourcePool.Add(d.Value);
+        ProjectStore.Commit(p);
+    }
+
+    public static void RenameResource(Project p, string name)
+    {
+        var d = new TextPromptDialog("Rename", $"Renames {name} on every task in {p.Name}.", "Name", name, "Rename",
+            v => !v.Equals(name, StringComparison.CurrentCultureIgnoreCase) && p.ResourceNames.Contains(v, StringComparer.CurrentCultureIgnoreCase) ? $"{v} is already in this project." : v.Contains(',') ? "Names can't contain commas." : null);
+        if (d.ShowDialog() != true || d.Value == name) return;
+        ProjectStore.Checkpoint("Rename person");
+        p.RenameResource(name, d.Value);
+        ProjectStore.Commit(p);
+    }
+
+    public static void RemoveResource(Project p, string name)
+    {
+        int n = p.TasksFor(name).Count();
+        if (n > 0 && !Automated && new ConfirmDialog($"Remove {name}?", $"{name} will be taken off {Ui.Count(n, "task")} in {p.Name}.", "Remove").ShowDialog() != true) return;
+        ProjectStore.Checkpoint("Remove person");
+        p.RemoveResource(name);
+        ProjectStore.Commit(p);
+    }
+
+    // ===== Timeline =====
+
+    public static void SetOnTimeline(ProjectTask t, bool on)
+    {
+        ProjectStore.Checkpoint(on ? "Add to timeline" : "Remove from timeline");
+        t.OnTimeline = on;
+        ProjectStore.Commit();
     }
 }

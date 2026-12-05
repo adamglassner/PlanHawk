@@ -47,8 +47,8 @@ public sealed class HomeView : UserControl
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(HeroAction(Ic.Briefcase, "New project", () => TaskActions.NewProject()));
         actions.Children.Add(HeroAction(Ic.Add, "New task", () => MainWindow.Instance?.NewTask()));
-        actions.Children.Add(HeroAction(Ic.FolderOpen, "Open .mpp file", () => Toaster.Soon("Opening Microsoft Project files")));
-        actions.Children.Add(HeroAction(Ic.Template, "From template", () => Toaster.Soon("Project templates")));
+        actions.Children.Add(HeroAction(Ic.FolderOpen, "Open Project file", () => TaskActions.OpenProjectFile()));
+        actions.Children.Add(HeroAction(Ic.Template, "From template", () => MainWindow.Instance?.GoTo("templates")));
         DockPanel.SetDock(actions, Dock.Right);
         dock.Children.Add(actions);
 

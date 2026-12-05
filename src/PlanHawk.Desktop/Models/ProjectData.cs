@@ -60,6 +60,15 @@ public sealed class ProjectTask
     public Link[] Predecessors { get; set; } = [];
     public string[] Resources { get; set; } = [];
     public string Notes { get; set; } = "";
+    /// <summary>Shown on the Timeline page.</summary>
+    public bool OnTimeline { get; set; }
+    /// <summary>Working days resource leveling pushed this task back (0 = none).</summary>
+    public int LevelingDelay { get; set; }
+    /// <summary>Saved plan (Set baseline). Null until a baseline is set.</summary>
+    public DateTime? BaselineStart { get; set; }
+    public DateTime? BaselineFinish { get; set; }
+    /// <summary>Working days the finish has slipped past the baseline (negative = early). Null without a baseline.</summary>
+    public int? FinishVariance => BaselineFinish is { } b ? Project.Calendar.WorkdaysBetween(b, Finish) : null;
     /// <summary>Progress the person entered (0 to 100). Summary tasks work theirs out from the tasks under them.</summary>
     public double Progress { get; set; }
 
@@ -81,7 +90,7 @@ public sealed class ProjectTask
     {
         get
         {
-            int today = WorkCalendar.WorkdaysBetween(Project.StartDate, DateTime.Today);
+            int today = Project.Calendar.WorkdaysBetween(Project.StartDate, DateTime.Today);
             if (IsMilestone) return Math.Max(0, StartIndex - 1) < today ? 100 : 0;
             return WorkDays <= 0 ? 0 : Math.Clamp((today - StartIndex) / (double)WorkDays, 0, 1) * 100;
         }
@@ -137,6 +146,11 @@ public sealed class Project
     /// <summary>First working day (always a weekday).</summary>
     public DateTime StartDate { get; set; }
     public List<ProjectTask> Tasks { get; init; } = [];
+    /// <summary>Working days and holidays for this project.</summary>
+    public ProjectCalendar Calendar { get; set; } = new();
+    /// <summary>People and things added on the Resources page, even before they're assigned to anything.</summary>
+    public List<string> ResourcePool { get; init; } = [];
+    public bool HasBaseline => Tasks.Any(t => t.BaselineFinish != null);
 
     public DateTime FinishDate => Tasks.Count == 0 ? StartDate : Tasks.Max(t => t.Finish);
     public ProjectTask[] Leaves => Tasks.Where(t => !t.IsSummary).ToArray();
@@ -151,7 +165,92 @@ public sealed class Project
     public ProjectTask? FindOrNull(int id) => id >= 1 && id <= Tasks.Count && Tasks[id - 1].Id == id ? Tasks[id - 1] : Tasks.FirstOrDefault(t => t.Id == id);
 
     /// <summary>Every resource name used in the project, for suggestions.</summary>
-    public string[] ResourceNames => Tasks.SelectMany(t => t.Resources).Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(r => r).ToArray();
+    public string[] ResourceNames => ResourcePool.Concat(Tasks.SelectMany(t => t.Resources)).Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(r => r).ToArray();
+
+    // ===== Resources =====
+
+    public IEnumerable<ProjectTask> TasksFor(string resource) =>
+        Leaves.Where(t => t.Resources.Contains(resource, StringComparer.CurrentCultureIgnoreCase));
+
+    /// <summary>Working-day indexes where the resource has more than one task at once.</summary>
+    public List<int> OverallocatedDays(string resource)
+    {
+        var count = new Dictionary<int, int>();
+        foreach (var t in TasksFor(resource).Where(t => t.Duration > 0))
+            for (int d = t.StartIndex; d < t.EndIndex; d++) count[d] = count.GetValueOrDefault(d) + 1;
+        return count.Where(kv => kv.Value > 1).Select(kv => kv.Key).OrderBy(d => d).ToList();
+    }
+
+    public void RenameResource(string oldName, string newName)
+    {
+        foreach (var t in Tasks)
+            t.Resources = t.Resources.Select(r => r.Equals(oldName, StringComparison.CurrentCultureIgnoreCase) ? newName : r)
+                .Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        int i = ResourcePool.FindIndex(r => r.Equals(oldName, StringComparison.CurrentCultureIgnoreCase));
+        if (i >= 0) ResourcePool[i] = newName;
+        else if (!ResourcePool.Contains(newName, StringComparer.CurrentCultureIgnoreCase)) ResourcePool.Add(newName);
+    }
+
+    public void RemoveResource(string name)
+    {
+        foreach (var t in Tasks)
+            t.Resources = t.Resources.Where(r => !r.Equals(name, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        ResourcePool.RemoveAll(r => r.Equals(name, StringComparison.CurrentCultureIgnoreCase));
+        Schedule();
+    }
+
+    /// <summary>
+    /// Resource leveling: pushes tasks back, one clash at a time, until nobody has two tasks on the same day. The task
+    /// with more slack (or the later one) waits. Links are kept. Returns how many tasks moved.
+    /// </summary>
+    public int LevelResources()
+    {
+        foreach (var t in Tasks) t.LevelingDelay = 0;
+        Schedule();
+        for (int guard = 0; guard < 2000; guard++)
+        {
+            ProjectTask? a = null, b = null;
+            int firstDay = int.MaxValue;
+            var leaves = Leaves.Where(t => t.Duration > 0 && t.Resources.Length > 0).ToList();
+            for (int i = 0; i < leaves.Count; i++)
+                for (int j = i + 1; j < leaves.Count; j++)
+                {
+                    var x = leaves[i];
+                    var y = leaves[j];
+                    if (x.StartIndex >= y.EndIndex || y.StartIndex >= x.EndIndex) continue;
+                    if (!x.Resources.Intersect(y.Resources, StringComparer.CurrentCultureIgnoreCase).Any()) continue;
+                    int day = Math.Max(x.StartIndex, y.StartIndex);
+                    if (day < firstDay) { firstDay = day; a = x; b = y; }
+                }
+            if (a == null || b == null) break;
+            // The one that can wait (more slack, then starts later, then lower in the list) moves after the other.
+            var wait = (a.TotalSlack, a.StartIndex, a.Id).CompareTo((b.TotalSlack, b.StartIndex, b.Id)) > 0 ? a : b;
+            var keep = wait == a ? b : a;
+            wait.LevelingDelay += Math.Max(1, keep.EndIndex - wait.StartIndex);
+            Schedule();
+        }
+        return Tasks.Count(t => t.LevelingDelay > 0);
+    }
+
+    public int ClearLeveling()
+    {
+        int n = Tasks.Count(t => t.LevelingDelay > 0);
+        foreach (var t in Tasks) t.LevelingDelay = 0;
+        Schedule();
+        return n;
+    }
+
+    // ===== Baselines =====
+
+    public void SetBaseline()
+    {
+        foreach (var t in Tasks) { t.BaselineStart = t.Start; t.BaselineFinish = t.Finish; }
+    }
+
+    public void ClearBaseline()
+    {
+        foreach (var t in Tasks) { t.BaselineStart = null; t.BaselineFinish = null; }
+    }
 
     /// <summary>
     /// Changes the task list (insert, delete, move, indent…) and keeps every link pointing at the same task even though
@@ -405,11 +504,23 @@ public sealed class Project
         return null;
     }
 
-    public DateTime DateOf(int workdayIndex) => WorkCalendar.AddWorkdays(StartDate, workdayIndex);
+    private readonly List<DateTime> _dates = [];
+    private DateTime _datesFrom;
+
+    /// <summary>The date of a working-day index (0 = the project start). Cached; the cache resets on Schedule().</summary>
+    public DateTime DateOf(int workdayIndex)
+    {
+        if (workdayIndex < 0) return Calendar.AddWorkdays(StartDate, workdayIndex);
+        if (_dates.Count == 0 || _datesFrom != StartDate) { _dates.Clear(); _datesFrom = StartDate; _dates.Add(Calendar.NextWorkday(StartDate)); }
+        while (_dates.Count <= workdayIndex) _dates.Add(Calendar.AddWorkdays(_dates[^1], 1));
+        return _dates[workdayIndex];
+    }
 
     /// <summary>Works out outline, dates, critical path and progress. Called after every change.</summary>
     public Project Schedule()
     {
+        _dates.Clear();
+        StartDate = Calendar.NextWorkday(StartDate);
         // Outline: a task is the parent of the indented tasks under it.
         foreach (var t in Tasks) { t.Parent = null; t.Children.Clear(); t.Successors.Clear(); }
         var stack = new Stack<ProjectTask>();
@@ -442,6 +553,7 @@ public sealed class Project
                     var p = Find(l.PredecessorId);
                     start = Math.Max(start, (l.Type == LinkType.SS ? p.StartIndex : p.EndIndex) + l.Lag);
                 }
+                start += t.LevelingDelay;
                 if (start != t.StartIndex || t.EndIndex != start + t.Duration) moved = true;
                 t.StartIndex = start;
                 t.EndIndex = start + t.Duration;
@@ -511,7 +623,78 @@ public sealed class Project
     }
 }
 
-/// <summary>Monday-to-Friday working calendar (holidays are coming soon).</summary>
+/// <summary>A day or range of days off (holiday, vacation, shutdown).</summary>
+public sealed record Holiday(DateTime Start, DateTime End, string Name)
+{
+    public bool Contains(DateTime d) => d.Date >= Start.Date && d.Date <= End.Date;
+    public string When => Start.Date == End.Date ? Start.ToString("ddd, MMM d, yyyy") : $"{Start:MMM d} – {End:MMM d, yyyy}";
+}
+
+/// <summary>A project's working time: which weekdays are worked, and holidays.</summary>
+public sealed class ProjectCalendar
+{
+    /// <summary>Monday first. At least one day is always a working day.</summary>
+    public bool[] WorkingDays { get; private set; } = [true, true, true, true, true, false, false];
+    public List<Holiday> Holidays { get; init; } = [];
+
+    public static readonly string[] DayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+    /// <summary>"1111100" (Monday to Sunday).</summary>
+    public string WorkingDaysCode
+    {
+        get => string.Concat(WorkingDays.Select(w => w ? '1' : '0'));
+        set => SetWorkingDays(value.Length == 7 ? value.Select(c => c == '1').ToArray() : [true, true, true, true, true, false, false]);
+    }
+
+    public void SetWorkingDays(bool[] days)
+    {
+        WorkingDays = days.Length == 7 && days.Any(d => d) ? days.ToArray() : [true, true, true, true, true, false, false];
+    }
+
+    public static int DayIndex(DateTime d) => ((int)d.DayOfWeek + 6) % 7;
+
+    public bool IsWorkingWeekday(DateTime d) => WorkingDays[DayIndex(d)];
+
+    public Holiday? HolidayOn(DateTime d) => Holidays.FirstOrDefault(h => h.Contains(d));
+
+    public bool IsWorkday(DateTime d) => WorkingDays[DayIndex(d)] && !Holidays.Any(h => h.Contains(d));
+
+    public DateTime NextWorkday(DateTime d)
+    {
+        d = d.Date;
+        for (int i = 0; i < 3660 && !IsWorkday(d); i++) d = d.AddDays(1);
+        return d;
+    }
+
+    public DateTime AddWorkdays(DateTime start, int days)
+    {
+        var d = NextWorkday(start);
+        int step = days < 0 ? -1 : 1;
+        for (int i = 0; i < Math.Abs(days); i++)
+        {
+            int guard = 0;
+            do d = d.AddDays(step); while (!IsWorkday(d) && ++guard < 3660);
+        }
+        return d;
+    }
+
+    /// <summary>Working days from <paramref name="from"/> up to (not including) <paramref name="to"/>.</summary>
+    public int WorkdaysBetween(DateTime from, DateTime to)
+    {
+        from = from.Date; to = to.Date;
+        int sign = 1;
+        if (to < from) { (from, to) = (to, from); sign = -1; }
+        int n = 0;
+        for (var d = from; d < to; d = d.AddDays(1)) if (IsWorkday(d)) n++;
+        return n * sign;
+    }
+
+    public ProjectCalendar Clone() => new ProjectCalendar { Holidays = Holidays.ToList() }.Also(c => c.SetWorkingDays(WorkingDays));
+
+    private ProjectCalendar Also(Action<ProjectCalendar> a) { a(this); return this; }
+}
+
+/// <summary>Monday-to-Friday dates and date formats (each project's own calendar is <see cref="ProjectCalendar"/>).</summary>
 public static class WorkCalendar
 {
     public static bool IsWorkday(DateTime d) => d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);

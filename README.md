@@ -4,7 +4,7 @@
 
 A free project planner for Windows from **Bytehawk Studio**, part of the Hawk suite. It does the same job as Microsoft Project: a task list with outline levels, a Gantt chart, dependencies between tasks and a critical path. It uses Bytehawk's Hawkline look (the same left sidebar as Guardrail EHS, WillowWallet and NoteHawk).
 
-> **Early preview (0.3.0):** projects are saved; you can add, edit, move, duplicate, indent, link and delete tasks, mark progress, search, undo and export to Excel. Resources, calendars, opening `.mpp` files and the other pages are still marked **coming soon**.
+> **Early preview (0.4.0):** every page works: Gantt chart, Tasks, Dependencies, Board, Timeline, Calendar, Resources, Reports, Templates and Settings, plus baselines, leveling and Microsoft Project XML files.
 
 ## What works
 
@@ -14,6 +14,8 @@ A free project planner for Windows from **Bytehawk Studio**, part of the Hawk su
 - **Tasks:** every task from every project with progress and status, filtered by project, status and search, and exported to Excel (CSV).
 - **Undo/redo, search, move up/down, duplicate** and a right-click menu on the Gantt chart.
 - **Dependencies:** a network diagram of each project; select a task to see and edit what it waits for.
+- **Board, Timeline, Calendar, Resources, Reports, Templates, Settings:** kanban board, shareable timeline picture, per-project working days and holidays, people with overbooking and leveling, dashboards with burndown and baseline variance, built-in and saved templates.
+- **Microsoft Project XML:** open and save `.xml` files from Project (File > Save As > XML).
 - **Home:** project cards with mini Gantt charts, milestones, work due this week, tasks that are behind and a timeline of all projects.
 - The scheduler: Monday-to-Friday calendar, finish-to-start and start-to-start links with lag, summary tasks and total slack.
 
@@ -34,13 +36,10 @@ A free project planner for Windows from **Bytehawk Studio**, part of the Hawk su
 
 ## Planned
 
-- Edit right in the sheet and drag bars on the chart
-- Open and save Microsoft Project files (`.mpp`, `.xml`) and Excel/CSV
-- Finish-to-finish and start-to-finish links, constraints, deadlines and manual scheduling
-- Resources, assignments, costs, leveling and the Team Planner
-- Working calendars with holidays, baselines and variance
-- Timeline, Board and Calendar views, reports and dashboards
-- Templates
+- Edit right in the task sheet and drag bars on the chart
+- Finish-to-finish and start-to-finish links, constraints and deadlines
+- Costs and budgets, more than one baseline, earned value
+- Week and day views on the Calendar page, swimlanes on the Board
 - PlanHawk Server (self-hosted) for sharing projects with a team
 
 ## Run it

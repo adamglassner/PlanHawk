@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (2026-12-05)
+
+Everything that said "coming soon" now works.
+
+- **Board:** tasks as cards in Not started / In progress / Done. Drag a card to another column to update its progress; right-click for more.
+- **Timeline:** a one-picture summary of the project (bars for tasks, diamonds for milestones). Pick what's on it, then copy it as a picture or save it as a PNG.
+- **Calendar:** the project's tasks on a month calendar. Click a day to make it a day off; pick the working weekdays and add holidays. Every project has its own calendar, and the schedule follows it.
+- **Resources:** everyone on a project, their tasks and work, and a week-by-week strip that shows when anyone is overbooked. Add, rename and remove people. **Level resources** moves tasks later so nobody has two at once (Clear leveling puts them back).
+- **Reports:** % complete, behind and critical counts, progress by phase, work by person, a work-remaining (burndown) chart, milestones, tasks behind schedule, the critical path and plan vs. baseline. Copy as a picture, save as PNG or print.
+- **Templates:** start from Software release, Home renovation, Event, Office move or Blank, or save any project as your own template.
+- **Settings:** light/dark/match Windows, the Gantt chart's starting timescale and critical path, working days and task length for new projects, your data folder and Back up now.
+- **Baselines:** save today's plan from the target button on the Gantt chart. The chart shows it as thin gray bars, task details show how far each task has moved, and Reports lists the changes.
+- **Group and sort** on the Tasks page: group by project, status or person; sort by ID, start, finish, name or % complete.
+- **Layout options** on the Dependencies page: left to right or top to bottom, roomy or compact.
+- **Microsoft Project files:** open Microsoft Project XML files (tasks, outline, durations, % complete, links with lag, people, calendar and holidays) and save projects as XML for Project. .mpp files are Microsoft's closed format: save them as XML in Project first.
+
 ## 0.3.0 (2026-12-03)
 
 - **Undo and redo.** Ctrl+Z and Ctrl+Y (or the arrows on the Gantt chart toolbar) undo and redo any change: adding, editing, deleting, indenting, linking, progress, and creating or deleting projects. The last 60 changes are kept until PlanHawk closes.

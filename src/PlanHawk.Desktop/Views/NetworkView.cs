@@ -111,6 +111,21 @@ public sealed class NetworkView : UserControl
         TaskActions.Unlink(Selected);
     }
 
+    public bool Vertical { get; private set; }
+    public bool Compact { get; private set; }
+    private double Gap => Compact ? 40 : ColGap;
+    private double RowSpace => Compact ? 10 : RowGap;
+
+    /// <summary>Layout options: direction and spacing.</summary>
+    public void SetLayout(bool vertical, bool compact)
+    {
+        Vertical = vertical;
+        Compact = compact;
+        LayoutNodes();
+        Draw();
+        _scroll.ScrollToHome();
+    }
+
     public void ToggleCritical()
     {
         ShowCritical = !ShowCritical;
@@ -138,7 +153,24 @@ public sealed class NetworkView : UserControl
         System.Windows.Automation.AutomationProperties.SetName(_criticalButton, "Critical path");
         UpdateCriticalButton();
         tools.Children.Add(_criticalButton);
-        tools.Children.Add(Ui.ToolButton("Changing the diagram layout", Ic.Grid, "Layout options"));
+        var layout = Ui.Btn(Ic.Grid, "Layout", () => { }, tooltip: "Layout options");
+        layout.Click += (_, _) =>
+        {
+            var menu = new ContextMenu { PlacementTarget = layout, Placement = PlacementMode.Bottom };
+            void Item(string text, bool on, Action click)
+            {
+                var item = new MenuItem { Header = text, IsCheckable = true, IsChecked = on };
+                item.Click += (_, _) => click();
+                menu.Items.Add(item);
+            }
+            Item("Left to right", !Vertical, () => SetLayout(false, Compact));
+            Item("Top to bottom", Vertical, () => SetLayout(true, Compact));
+            menu.Items.Add(new Separator());
+            Item("Roomy spacing", !Compact, () => SetLayout(Vertical, false));
+            Item("Compact spacing", Compact, () => SetLayout(Vertical, true));
+            menu.IsOpen = true;
+        };
+        tools.Children.Add(layout);
         dock.Children.Add(tools);
         bar.Child = dock;
         return bar;
@@ -232,7 +264,9 @@ public sealed class NetworkView : UserControl
             int row = 0;
             foreach (var t in column.OrderBy(t => t.StartIndex).ThenBy(t => t.Id))
             {
-                _nodes[t] = new Rect(Pad + column.Key * (NodeW + ColGap), Pad + row * (NodeH + RowGap), NodeW, NodeH);
+                _nodes[t] = Vertical
+                    ? new Rect(Pad + row * (NodeW + RowSpace * 2), Pad + column.Key * (NodeH + Gap), NodeW, NodeH)
+                    : new Rect(Pad + column.Key * (NodeW + Gap), Pad + row * (NodeH + RowSpace), NodeW, NodeH);
                 row++;
             }
         }
@@ -255,24 +289,28 @@ public sealed class NetworkView : UserControl
             bool crit = ShowCritical && from.IsCritical && to.IsCritical;
             string brush = hot ? "Brush.Accent" : crit ? "Brush.Critical" : "Brush.Arrow";
             double x1 = a.Right, y1 = a.Top + a.Height / 2, x2 = b.Left, y2 = b.Top + b.Height / 2;
-            double xm = x2 - ColGap / 2;
+            double xm = x2 - Gap / 2;
+            if (Vertical) { x1 = a.Left + a.Width / 2; y1 = a.Bottom; x2 = b.Left + b.Width / 2; y2 = b.Top; }
+            double ym = y2 - Gap / 2;
             var line = new Polyline
             {
-                Points = [new Point(x1, y1), new Point(xm, y1), new Point(xm, y2), new Point(x2 - 6, y2)],
+                Points = Vertical
+                    ? [new Point(x1, y1), new Point(x1, ym), new Point(x2, ym), new Point(x2, y2 - 6)]
+                    : [new Point(x1, y1), new Point(xm, y1), new Point(xm, y2), new Point(x2 - 6, y2)],
                 StrokeThickness = hot ? 2.2 : crit ? 1.8 : 1.3, StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false,
                 Opacity = Selected != null && !hot ? 0.35 : 1,
             };
             line.SetResourceReference(Shape.StrokeProperty, brush);
             _canvas.Children.Add(line);
-            var head = new Polygon { Points = [new Point(x2, y2), new Point(x2 - 8, y2 - 5), new Point(x2 - 8, y2 + 5)], IsHitTestVisible = false, Opacity = line.Opacity };
+            var head = new Polygon { Points = Vertical ? [new Point(x2, y2), new Point(x2 - 5, y2 - 8), new Point(x2 + 5, y2 - 8)] : [new Point(x2, y2), new Point(x2 - 8, y2 - 5), new Point(x2 - 8, y2 + 5)], IsHitTestVisible = false, Opacity = line.Opacity };
             head.SetResourceReference(Shape.FillProperty, brush);
             _canvas.Children.Add(head);
             if (link.Type != LinkType.FS || link.Lag != 0)
             {
                 var tag = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(5, 1, 5, 1), Opacity = line.Opacity, IsHitTestVisible = false, Child = Ui.Text(link.Type + (link.Lag != 0 ? $"+{link.Lag}d" : ""), size: 10.5, weight: FontWeights.SemiBold, brushKey: hot ? "Brush.AccentText" : "Brush.Text") };
                 tag.SetResourceReference(Border.BackgroundProperty, hot ? "Brush.Accent" : "Brush.SurfaceAlt");
-                Canvas.SetLeft(tag, xm - 22);
-                Canvas.SetTop(tag, (y1 + y2) / 2 - 9);
+                Canvas.SetLeft(tag, Vertical ? (x1 + x2) / 2 - 22 : xm - 22);
+                Canvas.SetTop(tag, Vertical ? ym - 9 : (y1 + y2) / 2 - 9);
                 _canvas.Children.Add(tag);
             }
         }

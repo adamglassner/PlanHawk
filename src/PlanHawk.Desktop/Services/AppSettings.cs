@@ -22,6 +22,15 @@ public sealed class AppSettings
     public double? WindowHeight { get; set; }
     public bool WindowMaximized { get; set; }
 
+    // Defaults for new projects and the Gantt chart (Settings page).
+    /// <summary>Working days for new projects, Monday to Sunday ("1111100").</summary>
+    public string DefaultWorkingDays { get; set; } = "1111100";
+    /// <summary>Working days for a new task.</summary>
+    public int DefaultDuration { get; set; } = 1;
+    /// <summary>Days, Weeks or Months.</summary>
+    public string DefaultScale { get; set; } = "Weeks";
+    public bool ShowCriticalPath { get; set; }
+
     /// <summary>The PlanHawk data folder (settings and projects). Automated test runs use a temporary folder.</summary>
     public static string Root { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PlanHawk");
     private static string FilePath => Path.Combine(Root, "settings.json");

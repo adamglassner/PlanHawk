@@ -84,7 +84,7 @@ public static class SelfTest
                         if (to.StartIndex < need) throw new InvalidOperationException($"{to.Name} starts before {from.Name} allows");
                     }
                     foreach (var t in project.Tasks)
-                        if (WorkCalendar.IsWorkday(t.Start) == false || t.Finish < t.Start) throw new InvalidOperationException($"bad dates on {t.Name}");
+                        if (t.Project.Calendar.IsWorkday(t.Start) == false || t.Finish < t.Start) throw new InvalidOperationException($"bad dates on {t.Name}");
                     return Task.CompletedTask;
                 });
                 await Check($"{mode}: Dependencies for {project.Name}", async () =>
@@ -416,6 +416,187 @@ public static class SelfTest
         await Check("delete the second test project", () =>
         {
             Expect(TaskActions.DeleteProject(q), "not deleted");
+            return Task.CompletedTask;
+        });
+
+        // ----- 0.4.0: every former "coming soon" feature -----
+        Project c = null!;
+        await Check("calendar: holidays and working days move the schedule", async () =>
+        {
+            var monday = WorkCalendar.MondayOf(DateTime.Today).AddDays(7);
+            c = ProjectStore.AddProject("Self-test calendar", ProjectStore.NextColor(), monday, "", "", "");
+            var a1 = c.Tasks[0];
+            c.UpdateTask(a1, "Five days", 5, 0, [], ["Pat"], "");
+            var a2 = c.InsertTask(a1, "Next", 2);
+            c.UpdateTask(a2, "Next", 2, 0, [new Link(a1.Id)], ["Pat"], "");
+            ProjectStore.Commit(c);
+            Expect(a1.Finish == monday.AddDays(4) && a2.Start == monday.AddDays(7), "Mon-Fri schedule wrong");
+            TaskActions.ToggleDayOff(c, monday.AddDays(2));                    // Wednesday off
+            Expect(a1.Finish == monday.AddDays(7), $"holiday ignored: finish {a1.Finish:d}");
+            Expect(c.Calendar.Holidays.Count == 1 && !c.Calendar.IsWorkday(monday.AddDays(2)), "holiday not added");
+            TaskActions.ToggleDayOff(c, monday.AddDays(2));                    // back to working
+            Expect(c.Calendar.Holidays.Count == 0 && a1.Finish == monday.AddDays(4), "working day not restored");
+            TaskActions.SetWorkingDays(c, [true, true, true, true, true, true, false]);   // Saturdays too
+            Expect(a2.Start == monday.AddDays(5), $"Saturday not used: {a2.Start:d}");
+            TaskActions.AddHoliday(c, new Holiday(monday.AddDays(14), monday.AddDays(18), "Week off"));
+            var back = ProjectStore.ReadBack().First(x => x.Name == "Self-test calendar");
+            Expect(back.Calendar.WorkingDaysCode == "1111110" && back.Calendar.Holidays.Single().Name == "Week off", "calendar not saved");
+            TaskActions.Undo();
+            Expect(c.Calendar.Holidays.Count == 0, "undo holiday");
+            TaskActions.SetWorkingDays(c, [true, true, true, true, true, false, false]);
+            window.GoTo("calendar", force: true);
+            await Idle();
+            var cv = (CalendarView)window.CurrentPage!;
+            cv.ShowMonth(monday);
+            Expect(cv.TasksOn(monday).Contains(c.Tasks[0]), "task not on its day");
+            await Idle();
+        });
+
+        await Check("baselines", async () =>
+        {
+            var a1 = c.Tasks[0];
+            Expect(!c.HasBaseline, "no baseline yet");
+            TaskActions.SetBaseline(c);
+            Expect(c.HasBaseline && a1.BaselineFinish == a1.Finish && a1.FinishVariance == 0, "baseline not set");
+            c.UpdateTask(a1, a1.Name, 7, 0, [], a1.Resources, "");
+            ProjectStore.Commit(c);
+            Expect(a1.FinishVariance == 2 && c.Tasks[1].FinishVariance == 2, $"variance {a1.FinishVariance}");
+            Expect(ProjectStore.ReadBack().First(x => x.Name == "Self-test calendar").Tasks[0].BaselineFinish == a1.BaselineFinish, "baseline not saved");
+            window.OpenProject(c, "gantt");
+            await Idle();
+            TaskActions.ClearBaseline(c);
+            Expect(!c.HasBaseline, "baseline not cleared");
+        });
+
+        await Check("resources: pool, rename, remove, overbooking and leveling", async () =>
+        {
+            var a1 = c.Tasks[0];
+            var a3 = c.InsertTask(c.Tasks[^1], "Parallel", 3);
+            c.UpdateTask(a3, "Parallel", 3, 0, [], ["Pat"], "");
+            ProjectStore.Commit(c);
+            Expect(c.OverallocatedDays("Pat").Count == 3, $"overbooked days {c.OverallocatedDays("Pat").Count}");
+            TaskActions.LevelResources(c);
+            Expect(c.OverallocatedDays("Pat").Count == 0 && c.Tasks.Any(t => t.LevelingDelay > 0), "leveling didn't fix it");
+            Expect(c.Tasks[1].Start > a1.Start, "links broken by leveling");
+            TaskActions.ClearLeveling(c);
+            Expect(c.Tasks.All(t => t.LevelingDelay == 0) && c.OverallocatedDays("Pat").Count == 3, "clear leveling");
+            c.ResourcePool.Add("Projector");
+            c.RenameResource("Pat", "Patricia");
+            Expect(c.ResourceNames.SequenceEqual(["Patricia", "Projector"]) && a1.Resources.Single() == "Patricia", "rename");
+            TaskActions.RemoveResource(c, "Projector");
+            Expect(c.ResourceNames.SequenceEqual(["Patricia"]), "remove");
+            window.GoTo("resources", force: true);
+            await Idle();
+            var rv = (ResourcesView)window.CurrentPage!;
+            Expect(rv.Names.Length == 1 && rv.Load("Patricia", WorkCalendar.MondayOf(c.StartDate)) == 2, "usage strip");
+        });
+
+        await Check("board: dragging between columns sets progress", async () =>
+        {
+            window.GoTo("board", force: true);
+            await Idle();
+            var bv = (BoardView)window.CurrentPage!;
+            Expect(bv.Project == c && bv.Columns[0].Count == c.Leaves.Length, "all should start in Not started");
+            var t = c.Leaves[0];
+            bv.MoveTo(t, 1);
+            Expect(t.PercentComplete == 50 && BoardView.ColumnOf(t) == 1, "In progress");
+            bv = (BoardView)window.CurrentPage!;
+            bv.MoveTo(t, 2);
+            Expect(t.PercentComplete == 100, "Done");
+            bv = (BoardView)window.CurrentPage!;
+            bv.MoveTo(t, 0);
+            Expect(t.PercentComplete == 0, "back to Not started");
+            await Idle();
+        });
+
+        await Check("timeline", async () =>
+        {
+            window.GoTo("timeline", force: true);
+            await Idle();
+            var tv = (TimelineView)window.CurrentPage!;
+            Expect(tv.UsingDefault && tv.Shown.Count == c.Tasks.Count, "default picks top-level tasks");
+            var t = c.Tasks[0];
+            tv.Toggle(t);
+            tv = (TimelineView)window.CurrentPage!;
+            Expect(!tv.UsingDefault && !tv.Shown.Contains(t) && tv.Shown.Count == c.Tasks.Count - 1, "toggle off");
+            tv.Toggle(t);
+            Expect(t.OnTimeline, "toggle on");
+            await Idle();
+        });
+
+        await Check("reports", async () =>
+        {
+            window.GoTo("reports", force: true);
+            await Idle();
+            Expect(ReportsView.PlannedRemaining(c, 0) == c.Leaves.Sum(t => t.Duration), "burndown start");
+            Expect(ReportsView.PlannedRemaining(c, c.WorkDays) == 0, "burndown end");
+            Expect(ReportsView.ActualRemaining(c) == c.Leaves.Sum(t => t.Duration), "nothing done yet");
+        });
+
+        await Check("templates", async () =>
+        {
+            var tpl = Template.BuiltIn.First(t => t.Name == "Software release");
+            var p2 = ProjectStore.AddProject("From template", ProjectStore.NextColor(), DateTime.Today, "", "", "", tpl);
+            Expect(p2.Tasks.Count == tpl.TaskCount && p2.Tasks.All(t => t.Progress == 0) && p2.Tasks.Last().Predecessors.Length == 2, "template project wrong");
+            Expect(p2.Category == "Work", "template category");
+            int before = ProjectStore.MyTemplates.Count;
+            var mine = ProjectStore.SaveAsTemplate(c, "My self-test template", "test");
+            Expect(ProjectStore.MyTemplates.Count == before + 1 && File.Exists(Path.Combine(AppSettings.Root, "templates.json")), "template not saved");
+            Expect(mine.TaskCount == c.Tasks.Count, "template tasks");
+            ProjectStore.LoadTemplates();
+            Expect(ProjectStore.MyTemplates.Any(t => t.Name == "My self-test template"), "template not read back");
+            window.GoTo("templates", force: true);
+            await Idle();
+            ProjectStore.DeleteTemplate(ProjectStore.MyTemplates.First(t => t.Name == "My self-test template"));
+            Expect(ProjectStore.MyTemplates.Count == before, "template not deleted");
+            ProjectStore.DeleteProject(p2);
+        });
+
+        await Check("Microsoft Project XML round trip", () =>
+        {
+            var src = ProjectStore.Projects[0];
+            string path = Path.Combine(AppSettings.Root, "roundtrip.xml");
+            MsProjectXml.Export(src, path);
+            var r = MsProjectXml.Import(path);
+            string Sig(Project p) => string.Join("|", p.Tasks.Select(t => $"{t.Name}:{t.Level}:{t.Duration}:{t.PredecessorText}:{t.Progress}:{t.ResourceText}"));
+            Expect(Sig(r.Project) == Sig(src), "tasks differ after export and import");
+            Expect(r.Project.Name == src.Name && r.Project.StartDate == src.StartDate && r.Project.FinishDate == src.FinishDate, "project dates differ");
+            Expect(r.ConvertedLinks == 0 && r.SkippedLinks == 0, "links lost");
+            return Task.CompletedTask;
+        });
+
+        await Check("tasks: group and sort", async () =>
+        {
+            window.GoTo("tasks", force: true);
+            await Idle();
+            var tv = (TasksView)window.CurrentPage!;
+            int rows = tv.RowCount;
+            foreach (var g in Enum.GetValues<TasksView.Grouping>()) { tv.SetGrouping(g); await Idle(); }
+            tv.SetGrouping(TasksView.Grouping.Status);
+            Expect(tv.RowCount == rows, "status grouping lost rows");
+            foreach (var o in Enum.GetValues<TasksView.Sorting>()) tv.SetSorting(o);
+            tv.SetSorting(TasksView.Sorting.Finish);
+            Expect(tv.ShownTasks.Zip(tv.ShownTasks.Skip(1)).All(x => x.First.Finish <= x.Second.Finish), "not sorted by finish");
+            tv.SetGrouping(TasksView.Grouping.Project);
+            tv.SetSorting(TasksView.Sorting.Outline);
+        });
+
+        await Check("dependencies: layout options", async () =>
+        {
+            window.OpenProject(ProjectStore.Projects[0], "dependencies");
+            await Idle();
+            var nv = (NetworkView)window.CurrentPage!;
+            nv.SetLayout(true, false);
+            nv.SetLayout(true, true);
+            nv.SetLayout(false, true);
+            nv.SetLayout(false, false);
+            Expect(nv.NodeCount == ProjectStore.Projects[0].Leaves.Length, "nodes");
+            await Idle();
+        });
+
+        await Check("delete the calendar test project", () =>
+        {
+            Expect(TaskActions.DeleteProject(c), "not deleted");
             return Task.CompletedTask;
         });
 

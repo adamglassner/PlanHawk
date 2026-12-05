@@ -71,7 +71,9 @@ public sealed class TasksView : UserControl
     {
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 22) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        buttons.Children.Add(Ui.SoonButton("Grouping and sorting", Ic.Sort, "Group by").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
+        var group = Ui.Btn(Ic.Table, "Group and sort", () => { }, tooltip: "Group the table by project, status or person, and choose the order");
+        group.Click += (_, _) => (MainWindow.Instance?.CurrentPage as TasksView)?.ShowGroupMenu(group);
+        buttons.Children.Add(group.Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
         buttons.Children.Add(Ui.Btn(Ic.Export, "Export", () => (MainWindow.Instance?.CurrentPage as TasksView)?.Export(), tooltip: "Save the tasks shown below as a CSV file for Excel or GridHawk").Also(b => b.Margin = new Thickness(0, 0, 8, 0)));
         buttons.Children.Add(Ui.Btn(Ic.Add, "New task", () => MainWindow.Instance?.NewTask(), "PrimaryButton", "Add a task to the current project"));
         DockPanel.SetDock(buttons, Dock.Right);
@@ -89,6 +91,40 @@ public sealed class TasksView : UserControl
         header.Children.Add(titles);
         return header;
     }
+
+    public enum Grouping { Project, Status, Person, None }
+    public enum Sorting { Outline, Start, Finish, Name, Progress }
+    public Grouping GroupBy { get; private set; } = Grouping.Project;
+    public Sorting SortBy { get; private set; } = Sorting.Outline;
+
+    public void SetGrouping(Grouping g) { GroupBy = g; Refresh(); }
+    public void SetSorting(Sorting s) { SortBy = s; Refresh(); }
+
+    public void ShowGroupMenu(UIElement target)
+    {
+        var menu = new ContextMenu { PlacementTarget = target, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Item(string text, bool on, Action click)
+        {
+            var item = new MenuItem { Header = text, IsCheckable = true, IsChecked = on };
+            item.Click += (_, _) => click();
+            menu.Items.Add(item);
+        }
+        foreach (var g in Enum.GetValues<Grouping>())
+            Item(g == Grouping.None ? "No groups" : "Group by " + g.ToString().ToLowerInvariant(), GroupBy == g, () => SetGrouping(g));
+        menu.Items.Add(new Separator());
+        foreach (var o in Enum.GetValues<Sorting>())
+            Item(o switch { Sorting.Outline => "Sort by ID (outline)", Sorting.Progress => "Sort by % complete", _ => "Sort by " + o.ToString().ToLowerInvariant() + (o is Sorting.Start or Sorting.Finish ? " date" : "") }, SortBy == o, () => SetSorting(o));
+        menu.IsOpen = true;
+    }
+
+    private IEnumerable<ProjectTask> Sort(IEnumerable<ProjectTask> tasks) => SortBy switch
+    {
+        Sorting.Start => tasks.OrderBy(t => t.Start).ThenBy(t => t.Finish),
+        Sorting.Finish => tasks.OrderBy(t => t.Finish).ThenBy(t => t.Start),
+        Sorting.Name => tasks.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase),
+        Sorting.Progress => tasks.OrderByDescending(t => t.PercentComplete).ThenBy(t => t.Finish),
+        _ => tasks.OrderBy(t => ProjectStore.Projects.IndexOf(t.Project)).ThenBy(t => t.Id),
+    };
 
     public void Export() =>
         TaskActions.ExportCsv(ShownTasks, ProjectFilter == null ? "PlanHawk tasks" : ProjectFilter.Name + " tasks");
@@ -160,12 +196,22 @@ public sealed class TasksView : UserControl
             _rows.Children.Clear();
             RowCount = 0;
             ShownTasks = [];
-            foreach (var p in projects)
+            var shown = Sort(all.Where(t => (StateFilter == null || t.State == StateFilter) && Matches(t))).ToList();
+            ShownTasks.AddRange(shown);
+            IEnumerable<(FrameworkElement? Header, List<ProjectTask> Tasks)> groups = GroupBy switch
             {
-                var tasks = p.Leaves.Where(t => (StateFilter == null || t.State == StateFilter) && Matches(t)).ToList();
-                ShownTasks.AddRange(tasks);
+                Grouping.Project => projects.Select(p => ((FrameworkElement?)GroupRow(p, shown.Count(t => t.Project == p)), shown.Where(t => t.Project == p).ToList())),
+                Grouping.Status => new[] { TaskState.Late, TaskState.InProgress, TaskState.NotStarted, TaskState.Complete }
+                    .Select(st => ((FrameworkElement?)Heading(StateName(st), StateBrush(st), shown.Count(t => t.State == st)), shown.Where(t => t.State == st).ToList())),
+                Grouping.Person => shown.SelectMany(t => t.Resources).Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(r => r)
+                    .Select(r => ((FrameworkElement?)Heading(r, null, shown.Count(t => t.Resources.Contains(r, StringComparer.CurrentCultureIgnoreCase))), shown.Where(t => t.Resources.Contains(r, StringComparer.CurrentCultureIgnoreCase)).ToList()))
+                    .Append(((FrameworkElement?)Heading("Nobody assigned", null, shown.Count(t => t.Resources.Length == 0)), shown.Where(t => t.Resources.Length == 0).ToList())),
+                _ => [((FrameworkElement?)null, shown)],
+            };
+            foreach (var (header, tasks) in groups)
+            {
                 if (tasks.Count == 0) continue;
-                _rows.Children.Add(GroupRow(p, tasks.Count));
+                if (header != null) _rows.Children.Add(header);
                 foreach (var t in tasks) { _rows.Children.Add(TaskRow(t)); RowCount++; }
             }
             if (RowCount == 0)
@@ -227,6 +273,20 @@ public sealed class TasksView : UserControl
         }
         border.Child = g;
         return border;
+    }
+
+    private static string StateName(TaskState s) => s switch { TaskState.Late => "Behind", TaskState.InProgress => "In progress", TaskState.NotStarted => "Not started", _ => "Complete" };
+    private static string StateBrush(TaskState s) => s switch { TaskState.Late => "Brush.Warn", TaskState.InProgress => "Brush.Accent", TaskState.NotStarted => "Brush.TextMuted", _ => "Brush.Positive" };
+
+    private static FrameworkElement Heading(string title, string? brush, int count)
+    {
+        var row = new DockPanel { Margin = new Thickness(20, 16, 20, 6) };
+        var dot = new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 10, 0) };
+        dot.SetResourceReference(Border.BackgroundProperty, brush ?? "Brush.Accent");
+        DockPanel.SetDock(dot, Dock.Left);
+        row.Children.Add(dot);
+        row.Children.Add(Ui.Text($"{title}  ({count})", size: 14, weight: FontWeights.SemiBold));
+        return row;
     }
 
     private static FrameworkElement GroupRow(Project p, int count)

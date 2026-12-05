@@ -156,6 +156,9 @@ public sealed class ProjectDialog : DialogShell
     private readonly TextBox _description;
     private readonly TextBlock _startNote;
     private readonly Project? _project;
+    private readonly Template? _template;
+    /// <summary>The calendar the start date is checked against.</summary>
+    private ProjectCalendar Cal => _project?.Calendar ?? new ProjectCalendar { }.Also(c => c.WorkingDaysCode = App.Settings.DefaultWorkingDays);
 
     public string NameText { get; private set; } = "";
     public string ColorHex { get; private set; }
@@ -164,14 +167,15 @@ public sealed class ProjectDialog : DialogShell
     public string Manager { get; private set; } = "";
     public string Description { get; private set; } = "";
 
-    public ProjectDialog(Project? project)
+    public ProjectDialog(Project? project, Template? template = null)
         : base(project == null ? "New project" : "Project information",
-               project == null ? "It starts with one task; add more on the Gantt chart." : $"{project.Tasks.Count} tasks, {WorkCalendar.Short(project.StartDate)} to {WorkCalendar.Short(project.FinishDate)}",
+               template != null ? $"From the \"{template.Name}\" template ({template.TaskCount} tasks)." : project == null ? "It starts with one task; add more on the Gantt chart." : $"{project.Tasks.Count} tasks, {WorkCalendar.Short(project.StartDate)} to {WorkCalendar.Short(project.FinishDate)}",
                allowDelete: project != null && ProjectStore.Projects.Count > 1, project == null ? "Create project" : "Save", width: 540)
     {
         _project = project;
-        ColorHex = project?.Color ?? ProjectStore.NextColor();
-        _name = AddField("Name", new TextBox { Text = project?.Name ?? "", FontSize = 15, MaxLength = 120 }, required: true);
+        _template = template;
+        ColorHex = project?.Color ?? (template != null && !ProjectStore.Projects.Any(p => p.Color == template.Color) ? template.Color : ProjectStore.NextColor());
+        _name = AddField("Name", new TextBox { Text = project?.Name ?? (template is { IsBuiltIn: false } ? template.Name : ""), FontSize = 15, MaxLength = 120 }, required: true);
 
         var colors = new WrapPanel();
         foreach (var hex in ProjectStore.Palette.Concat(project != null && !ProjectStore.Palette.Contains(project.Color, StringComparer.OrdinalIgnoreCase) ? new[] { project.Color } : Array.Empty<string>()))
@@ -215,7 +219,7 @@ public sealed class ProjectDialog : DialogShell
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        _category = new TextBox { Text = project?.Category ?? "", MaxLength = 60 };
+        _category = new TextBox { Text = project?.Category ?? template?.Category ?? "", MaxLength = 60 };
         _manager = new TextBox { Text = project?.Manager ?? "", MaxLength = 60 };
         row.Children.Add(Labeled("Category", _category).At(0));
         row.Children.Add(Labeled("Manager", _manager).At(2));
@@ -223,7 +227,7 @@ public sealed class ProjectDialog : DialogShell
 
         _description = AddField("Description", new TextBox
         {
-            Text = project?.Description ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 66,
+            Text = project?.Description ?? template?.Description ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 66,
             VerticalContentAlignment = VerticalAlignment.Top, MaxLength = 600,
         });
         Loaded += (_, _) => { _name.Focus(); _name.SelectAll(); };
@@ -244,7 +248,7 @@ public sealed class ProjectDialog : DialogShell
     private void UpdateStartNote()
     {
         if (!TryDate(_start.Text, out var d)) { _startNote.Text = "Type a date like 12/7/2026."; return; }
-        var work = WorkCalendar.NextWorkday(d);
+        var work = Cal.NextWorkday(d);
         _startNote.Text = work == d.Date ? WorkCalendar.Long(d) : $"{WorkCalendar.Long(d)} is a weekend, so work starts {WorkCalendar.Long(work)}.";
     }
 
@@ -274,7 +278,7 @@ public sealed class ProjectDialog : DialogShell
         if (ProjectStore.Projects.Any(p => p != _project && p.Name.Equals(NameText, StringComparison.CurrentCultureIgnoreCase)))
             return "There's already a project with that name.";
         if (!TryDate(_start.Text, out var d) || d.Year < 1990 || d.Year > 2200) return "Please type a start date like 12/7/2026.";
-        StartDate = WorkCalendar.NextWorkday(d);
+        StartDate = Cal.NextWorkday(d);
         Category = _category.Text.Trim();
         Manager = _manager.Text.Trim();
         Description = _description.Text.Trim();
@@ -293,4 +297,33 @@ public sealed class ConfirmDialog : DialogShell
     }
 
     protected override string? TrySave() => null;
+}
+
+/// <summary>A one-line question ("Name the template", "Rename person").</summary>
+public sealed class TextPromptDialog : DialogShell
+{
+    private readonly TextBox _box;
+    private readonly TextBox? _second;
+    private readonly Func<string, string?>? _validate;
+    public string Value { get; private set; } = "";
+    public string SecondValue { get; private set; } = "";
+
+    public TextPromptDialog(string title, string subtitle, string label, string value, string okText,
+        Func<string, string?>? validate = null, string? secondLabel = null, string secondValue = "")
+        : base(title, subtitle, allowDelete: false, okText, width: 480)
+    {
+        _validate = validate;
+        _box = AddField(label, new TextBox { Text = value, FontSize = 15, MaxLength = 200 }, required: true);
+        if (secondLabel != null)
+            _second = AddField(secondLabel, new TextBox { Text = secondValue, MaxLength = 400, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 60, VerticalContentAlignment = VerticalAlignment.Top });
+        Loaded += (_, _) => { _box.Focus(); _box.SelectAll(); };
+    }
+
+    protected override string? TrySave()
+    {
+        Value = _box.Text.Trim();
+        SecondValue = _second?.Text.Trim() ?? "";
+        if (Value.Length == 0) return "Please type a name.";
+        return _validate?.Invoke(Value);
+    }
 }
