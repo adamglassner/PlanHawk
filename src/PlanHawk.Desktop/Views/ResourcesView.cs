@@ -52,7 +52,7 @@ public sealed class ResourcesView : UserControl
             head.Children.Add(ColLabel("NAME").At(0));
             head.Children.Add(ColLabel("TASKS").At(1));
             head.Children.Add(ColLabel("WORK").At(2));
-            head.Children.Add(Label($"BUSY BY WEEK, FROM {weeks[0]:MMM d}").At(3));
+            head.Children.Add(ColLabel($"BUSY BY WEEK, FROM {weeks[0]:MMM d}").At(3));
             table.Children.Add(head);
         }
         foreach (var name in Names)
