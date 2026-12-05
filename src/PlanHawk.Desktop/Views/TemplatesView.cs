@@ -26,7 +26,7 @@ public sealed class TemplatesView : UserControl
             Ui.Btn(Ic.Save, $"Save \"{current.Name}\" as a template", () => TaskActions.SaveAsTemplate(PageParts.Current), "PrimaryButton")));
 
         root.Children.Add(Ui.Text("BUILT IN", muted: true, size: 11.5, weight: FontWeights.SemiBold).Also(t => t.Margin = new Thickness(2, 0, 0, 10)));
-        root.Children.Add(CardGrid(Template.BuiltIn));
+        root.Children.Add(CardGrid(PlanHawk.Services.Template.BuiltIn));
         root.Children.Add(Ui.Text("MY TEMPLATES", muted: true, size: 11.5, weight: FontWeights.SemiBold).Also(t => t.Margin = new Thickness(2, 8, 0, 10)));
         if (ProjectStore.MyTemplates.Count == 0)
             root.Children.Add(Ui.Card(PageParts.Empty("None yet. Open a project's menu on the Gantt chart and choose \"Save as template\", or use the button above.")));
