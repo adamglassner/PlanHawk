@@ -420,75 +420,75 @@ public static class SelfTest
         });
 
         // ----- 0.4.0: every former "coming soon" feature -----
-        Project c = null!;
+        Project cal = null!;
         await Check("calendar: holidays and working days move the schedule", async () =>
         {
             var monday = WorkCalendar.MondayOf(DateTime.Today).AddDays(7);
             c = ProjectStore.AddProject("Self-test calendar", ProjectStore.NextColor(), monday, "", "", "");
-            var a1 = c.Tasks[0];
-            c.UpdateTask(a1, "Five days", 5, 0, [], ["Pat"], "");
-            var a2 = c.InsertTask(a1, "Next", 2);
-            c.UpdateTask(a2, "Next", 2, 0, [new Link(a1.Id)], ["Pat"], "");
-            ProjectStore.Commit(c);
+            var a1 = cal.Tasks[0];
+            cal.UpdateTask(a1, "Five days", 5, 0, [], ["Pat"], "");
+            var a2 = cal.InsertTask(a1, "Next", 2);
+            cal.UpdateTask(a2, "Next", 2, 0, [new Link(a1.Id)], ["Pat"], "");
+            ProjectStore.Commit(cal);
             Expect(a1.Finish == monday.AddDays(4) && a2.Start == monday.AddDays(7), "Mon-Fri schedule wrong");
-            TaskActions.ToggleDayOff(c, monday.AddDays(2));                    // Wednesday off
+            TaskActions.ToggleDayOff(cal, monday.AddDays(2));                    // Wednesday off
             Expect(a1.Finish == monday.AddDays(7), $"holiday ignored: finish {a1.Finish:d}");
-            Expect(c.Calendar.Holidays.Count == 1 && !c.Calendar.IsWorkday(monday.AddDays(2)), "holiday not added");
-            TaskActions.ToggleDayOff(c, monday.AddDays(2));                    // back to working
-            Expect(c.Calendar.Holidays.Count == 0 && a1.Finish == monday.AddDays(4), "working day not restored");
-            TaskActions.SetWorkingDays(c, [true, true, true, true, true, true, false]);   // Saturdays too
+            Expect(cal.Calendar.Holidays.Count == 1 && !cal.Calendar.IsWorkday(monday.AddDays(2)), "holiday not added");
+            TaskActions.ToggleDayOff(cal, monday.AddDays(2));                    // back to working
+            Expect(cal.Calendar.Holidays.Count == 0 && a1.Finish == monday.AddDays(4), "working day not restored");
+            TaskActions.SetWorkingDays(cal, [true, true, true, true, true, true, false]);   // Saturdays too
             Expect(a2.Start == monday.AddDays(5), $"Saturday not used: {a2.Start:d}");
-            TaskActions.AddHoliday(c, new Holiday(monday.AddDays(14), monday.AddDays(18), "Week off"));
+            TaskActions.AddHoliday(cal, new Holiday(monday.AddDays(14), monday.AddDays(18), "Week off"));
             var back = ProjectStore.ReadBack().First(x => x.Name == "Self-test calendar");
             Expect(back.Calendar.WorkingDaysCode == "1111110" && back.Calendar.Holidays.Single().Name == "Week off", "calendar not saved");
             TaskActions.Undo();
-            Expect(c.Calendar.Holidays.Count == 0, "undo holiday");
-            TaskActions.SetWorkingDays(c, [true, true, true, true, true, false, false]);
+            Expect(cal.Calendar.Holidays.Count == 0, "undo holiday");
+            TaskActions.SetWorkingDays(cal, [true, true, true, true, true, false, false]);
             window.GoTo("calendar", force: true);
             await Idle();
             var cv = (CalendarView)window.CurrentPage!;
             cv.ShowMonth(monday);
-            Expect(cv.TasksOn(monday).Contains(c.Tasks[0]), "task not on its day");
+            Expect(cv.TasksOn(monday).Contains(cal.Tasks[0]), "task not on its day");
             await Idle();
         });
 
         await Check("baselines", async () =>
         {
-            var a1 = c.Tasks[0];
-            Expect(!c.HasBaseline, "no baseline yet");
-            TaskActions.SetBaseline(c);
-            Expect(c.HasBaseline && a1.BaselineFinish == a1.Finish && a1.FinishVariance == 0, "baseline not set");
-            c.UpdateTask(a1, a1.Name, 7, 0, [], a1.Resources, "");
-            ProjectStore.Commit(c);
-            Expect(a1.FinishVariance == 2 && c.Tasks[1].FinishVariance == 2, $"variance {a1.FinishVariance}");
+            var a1 = cal.Tasks[0];
+            Expect(!cal.HasBaseline, "no baseline yet");
+            TaskActions.SetBaseline(cal);
+            Expect(cal.HasBaseline && a1.BaselineFinish == a1.Finish && a1.FinishVariance == 0, "baseline not set");
+            cal.UpdateTask(a1, a1.Name, 7, 0, [], a1.Resources, "");
+            ProjectStore.Commit(cal);
+            Expect(a1.FinishVariance == 2 && cal.Tasks[1].FinishVariance == 2, $"variance {a1.FinishVariance}");
             Expect(ProjectStore.ReadBack().First(x => x.Name == "Self-test calendar").Tasks[0].BaselineFinish == a1.BaselineFinish, "baseline not saved");
-            window.OpenProject(c, "gantt");
+            window.OpenProject(cal, "gantt");
             await Idle();
-            TaskActions.ClearBaseline(c);
-            Expect(!c.HasBaseline, "baseline not cleared");
+            TaskActions.ClearBaseline(cal);
+            Expect(!cal.HasBaseline, "baseline not cleared");
         });
 
         await Check("resources: pool, rename, remove, overbooking and leveling", async () =>
         {
-            var a1 = c.Tasks[0];
-            var a3 = c.InsertTask(c.Tasks[^1], "Parallel", 3);
-            c.UpdateTask(a3, "Parallel", 3, 0, [], ["Pat"], "");
-            ProjectStore.Commit(c);
-            Expect(c.OverallocatedDays("Pat").Count == 3, $"overbooked days {c.OverallocatedDays("Pat").Count}");
-            TaskActions.LevelResources(c);
-            Expect(c.OverallocatedDays("Pat").Count == 0 && c.Tasks.Any(t => t.LevelingDelay > 0), "leveling didn't fix it");
-            Expect(c.Tasks[1].Start > a1.Start, "links broken by leveling");
-            TaskActions.ClearLeveling(c);
-            Expect(c.Tasks.All(t => t.LevelingDelay == 0) && c.OverallocatedDays("Pat").Count == 3, "clear leveling");
-            c.ResourcePool.Add("Projector");
-            c.RenameResource("Pat", "Patricia");
-            Expect(c.ResourceNames.SequenceEqual(["Patricia", "Projector"]) && a1.Resources.Single() == "Patricia", "rename");
-            TaskActions.RemoveResource(c, "Projector");
-            Expect(c.ResourceNames.SequenceEqual(["Patricia"]), "remove");
+            var a1 = cal.Tasks[0];
+            var a3 = cal.InsertTask(cal.Tasks[^1], "Parallel", 3);
+            cal.UpdateTask(a3, "Parallel", 3, 0, [], ["Pat"], "");
+            ProjectStore.Commit(cal);
+            Expect(cal.OverallocatedDays("Pat").Count == 3, $"overbooked days {cal.OverallocatedDays("Pat").Count}");
+            TaskActions.LevelResources(cal);
+            Expect(cal.OverallocatedDays("Pat").Count == 0 && cal.Tasks.Any(t => t.LevelingDelay > 0), "leveling didn't fix it");
+            Expect(cal.Tasks[1].Start > a1.Start, "links broken by leveling");
+            TaskActions.ClearLeveling(cal);
+            Expect(cal.Tasks.All(t => t.LevelingDelay == 0) && cal.OverallocatedDays("Pat").Count == 3, "clear leveling");
+            cal.ResourcePool.Add("Projector");
+            cal.RenameResource("Pat", "Patricia");
+            Expect(cal.ResourceNames.SequenceEqual(["Patricia", "Projector"]) && a1.Resources.Single() == "Patricia", "rename");
+            TaskActions.RemoveResource(cal, "Projector");
+            Expect(cal.ResourceNames.SequenceEqual(["Patricia"]), "remove");
             window.GoTo("resources", force: true);
             await Idle();
             var rv = (ResourcesView)window.CurrentPage!;
-            Expect(rv.Names.Length == 1 && rv.Load("Patricia", WorkCalendar.MondayOf(c.StartDate)) == 2, "usage strip");
+            Expect(rv.Names.Length == 1 && rv.Load("Patricia", WorkCalendar.MondayOf(cal.StartDate)) == 2, "usage strip");
         });
 
         await Check("board: dragging between columns sets progress", async () =>
@@ -496,8 +496,8 @@ public static class SelfTest
             window.GoTo("board", force: true);
             await Idle();
             var bv = (BoardView)window.CurrentPage!;
-            Expect(bv.Project == c && bv.Columns[0].Count == c.Leaves.Length, "all should start in Not started");
-            var t = c.Leaves[0];
+            Expect(bv.Project == c && bv.Columns[0].Count == cal.Leaves.Length, "all should start in Not started");
+            var t = cal.Leaves[0];
             bv.MoveTo(t, 1);
             Expect(t.PercentComplete == 50 && BoardView.ColumnOf(t) == 1, "In progress");
             bv = (BoardView)window.CurrentPage!;
@@ -514,11 +514,11 @@ public static class SelfTest
             window.GoTo("timeline", force: true);
             await Idle();
             var tv = (TimelineView)window.CurrentPage!;
-            Expect(tv.UsingDefault && tv.Shown.Count == c.Tasks.Count, "default picks top-level tasks");
-            var t = c.Tasks[0];
+            Expect(tv.UsingDefault && tv.Shown.Count == cal.Tasks.Count, "default picks top-level tasks");
+            var t = cal.Tasks[0];
             tv.Toggle(t);
             tv = (TimelineView)window.CurrentPage!;
-            Expect(!tv.UsingDefault && !tv.Shown.Contains(t) && tv.Shown.Count == c.Tasks.Count - 1, "toggle off");
+            Expect(!tv.UsingDefault && !tv.Shown.Contains(t) && tv.Shown.Count == cal.Tasks.Count - 1, "toggle off");
             tv.Toggle(t);
             Expect(t.OnTimeline, "toggle on");
             await Idle();
@@ -528,9 +528,9 @@ public static class SelfTest
         {
             window.GoTo("reports", force: true);
             await Idle();
-            Expect(ReportsView.PlannedRemaining(c, 0) == c.Leaves.Sum(t => t.Duration), "burndown start");
-            Expect(ReportsView.PlannedRemaining(c, c.WorkDays) == 0, "burndown end");
-            Expect(ReportsView.ActualRemaining(c) == c.Leaves.Sum(t => t.Duration), "nothing done yet");
+            Expect(ReportsView.PlannedRemaining(cal, 0) == cal.Leaves.Sum(t => t.Duration), "burndown start");
+            Expect(ReportsView.PlannedRemaining(cal, cal.WorkDays) == 0, "burndown end");
+            Expect(ReportsView.ActualRemaining(cal) == cal.Leaves.Sum(t => t.Duration), "nothing done yet");
         });
 
         await Check("templates", async () =>
@@ -540,9 +540,9 @@ public static class SelfTest
             Expect(p2.Tasks.Count == tpl.TaskCount && p2.Tasks.All(t => t.Progress == 0) && p2.Tasks.Last().Predecessors.Length == 2, "template project wrong");
             Expect(p2.Category == "Work", "template category");
             int before = ProjectStore.MyTemplates.Count;
-            var mine = ProjectStore.SaveAsTemplate(c, "My self-test template", "test");
+            var mine = ProjectStore.SaveAsTemplate(cal, "My self-test template", "test");
             Expect(ProjectStore.MyTemplates.Count == before + 1 && File.Exists(Path.Combine(AppSettings.Root, "templates.json")), "template not saved");
-            Expect(mine.TaskCount == c.Tasks.Count, "template tasks");
+            Expect(mine.TaskCount == cal.Tasks.Count, "template tasks");
             ProjectStore.LoadTemplates();
             Expect(ProjectStore.MyTemplates.Any(t => t.Name == "My self-test template"), "template not read back");
             window.GoTo("templates", force: true);
@@ -596,7 +596,7 @@ public static class SelfTest
 
         await Check("delete the calendar test project", () =>
         {
-            Expect(TaskActions.DeleteProject(c), "not deleted");
+            Expect(TaskActions.DeleteProject(cal), "not deleted");
             return Task.CompletedTask;
         });
 
