@@ -424,7 +424,7 @@ public static class SelfTest
         await Check("calendar: holidays and working days move the schedule", async () =>
         {
             var monday = WorkCalendar.MondayOf(DateTime.Today).AddDays(7);
-            c = ProjectStore.AddProject("Self-test calendar", ProjectStore.NextColor(), monday, "", "", "");
+            cal = ProjectStore.AddProject("Self-test calendar", ProjectStore.NextColor(), monday, "", "", "");
             var a1 = cal.Tasks[0];
             cal.UpdateTask(a1, "Five days", 5, 0, [], ["Pat"], "");
             var a2 = cal.InsertTask(a1, "Next", 2);
@@ -496,7 +496,7 @@ public static class SelfTest
             window.GoTo("board", force: true);
             await Idle();
             var bv = (BoardView)window.CurrentPage!;
-            Expect(bv.Project == c && bv.Columns[0].Count == cal.Leaves.Length, "all should start in Not started");
+            Expect(bv.Project == cal && bv.Columns[0].Count == cal.Leaves.Length, "all should start in Not started");
             var t = cal.Leaves[0];
             bv.MoveTo(t, 1);
             Expect(t.PercentComplete == 50 && BoardView.ColumnOf(t) == 1, "In progress");
