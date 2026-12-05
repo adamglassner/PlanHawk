@@ -444,6 +444,7 @@ public static class SelfTest
             TaskActions.Undo();
             Expect(cal.Calendar.Holidays.Count == 0, "undo holiday");
             TaskActions.SetWorkingDays(cal, [true, true, true, true, true, false, false]);
+            window.SetCurrentProject(cal);
             window.GoTo("calendar", force: true);
             await Idle();
             var cv = (CalendarView)window.CurrentPage!;
